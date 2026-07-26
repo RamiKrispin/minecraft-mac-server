@@ -1,0 +1,13 @@
+# Runtime data and secrets
+.env
+runtime/
+data/
+backups/
+*.log
+
+# Sensitive plugin material
+**/key.pem
+**/floodgate/**/key.*
+
+# macOS
+.DS_Store

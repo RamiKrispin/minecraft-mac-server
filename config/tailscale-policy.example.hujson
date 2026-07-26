@@ -1,0 +1,18 @@
+// Illustrative only; validate against current Tailscale policy syntax.
+{
+  "groups": {
+    "group:minecraft-players": [
+      "friend1@example.com"
+    ]
+  },
+  "tagOwners": {
+    "tag:minecraft-server": ["autogroup:admin"]
+  },
+  "grants": [
+    {
+      "src": ["group:minecraft-players"],
+      "dst": ["tag:minecraft-server"],
+      "ip": ["tcp:25565", "udp:19132"]
+    }
+  ]
+}
