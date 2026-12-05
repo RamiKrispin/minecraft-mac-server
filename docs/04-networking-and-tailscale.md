@@ -34,36 +34,11 @@ Tailscale creates an encrypted network among approved devices. It normally avoid
 
 ## Illustrative Tailscale policy
 
-Tailscale policy syntax evolves. Treat this as a design example and validate against current documentation before deployment.
+The [example policy](../config/tailscale-policy.example.hujson) grants Java access to the tagged Mac. Substitute existing tailnet test identities for the two example addresses. Include the approved identity in the player group and keep the other identity outside it.
 
-```jsonc
-{
-  "groups": {
-    "group:minecraft-players": [
-      "friend1@example.com",
-      "friend2@example.com"
-    ]
-  },
-  "tagOwners": {
-    "tag:minecraft-server": ["autogroup:admin"]
-  },
-  "grants": [
-    {
-      "src": ["group:minecraft-players"],
-      "dst": ["tag:minecraft-server"],
-      "ip": ["tcp:25565", "udp:19132"]
-    }
-  ],
-  "tests": [
-    {
-      "src": "friend1@example.com",
-      "accept": ["tag:minecraft-server:25565"]
-    }
-  ]
-}
-```
+Merge the example entries into a copy of the current tailnet policy and validate the complete policy before inviting players. Tailscale combines permissions from matching rules. An older rule that allows all tailnet members to reach the Mac will cause the nonplayer denial test to fail. Review that rule's other users and services when narrowing it. [Tailscale grant evaluation](https://tailscale.com/docs/features/access-control/grants/grants-explained) · [Policy test syntax](https://tailscale.com/docs/reference/syntax/policy-file#tests)
 
-Remove UDP `19132` when Bedrock support is disabled. Prefer a stable tagged server identity over allowing an entire subnet.
+When enabling Bedrock, add `udp:19132` to the player grant and change the approved identity's UDP test to `accept`. Keep the nonplayer denial tests for both ports. When disabling Bedrock, restore the Java-only grant and test expectations. Follow the policy tests with the external client checks in [AT-06 and AT-07](../ai/ACCEPTANCE_TESTS.md#at-06-tailscale-approved-join).
 
 ## Docker port binding warning
 

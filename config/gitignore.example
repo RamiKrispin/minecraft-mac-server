@@ -1,3 +1,6 @@
+# Local operator profile
+/config/site-profile.md
+
 # Runtime data and secrets
 .env
 runtime/

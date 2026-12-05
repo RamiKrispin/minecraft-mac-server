@@ -1,4 +1,5 @@
-// Illustrative only; validate against current Tailscale policy syntax.
+// Java-only example. Merge the entries into the full policy for the tailnet.
+// Substitute two existing test identities. Only the first belongs to the player group.
 {
   "groups": {
     "group:minecraft-players": [
@@ -12,7 +13,13 @@
     {
       "src": ["group:minecraft-players"],
       "dst": ["tag:minecraft-server"],
-      "ip": ["tcp:25565", "udp:19132"]
+      "ip": ["tcp:25565"]
     }
+  ],
+  "tests": [
+    { "src": "friend1@example.com", "proto": "tcp", "accept": ["tag:minecraft-server:25565"] },
+    { "src": "friend1@example.com", "proto": "udp", "deny": ["tag:minecraft-server:19132"] },
+    { "src": "nonplayer@example.com", "proto": "tcp", "deny": ["tag:minecraft-server:25565"] },
+    { "src": "nonplayer@example.com", "proto": "udp", "deny": ["tag:minecraft-server:19132"] }
   ]
 }

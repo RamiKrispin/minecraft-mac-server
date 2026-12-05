@@ -22,11 +22,15 @@ A valid but non-whitelisted Java account is denied.
 
 ## AT-06 Tailscale approved join
 
-An approved identity on an external network joins through the Tailscale server name/IP.
+Before inviting players, run the protocol-specific tests against the proposed full tailnet policy, including existing grants and ACLs. The approved test identity must have access to the server on TCP 25565. For that identity, expect UDP 19132 to be denied with cross-play off and allowed with it on.
+
+With the tested policy in effect, join from an external network using the approved tailnet identity and an allowlisted Minecraft account. Use the Mac's Tailscale name or IP. Repeat with a Bedrock client when cross-play is enabled.
 
 ## AT-07 Tailscale unauthorized denial
 
-A test identity outside the approved group cannot open TCP 25565 and UDP 19132.
+In the same full policy, assert denial of TCP 25565 and UDP 19132 for a tailnet test identity outside the player group. If an existing grant or ACL permits either connection, resolve that overlap before onboarding players. [Tailscale grant evaluation](https://tailscale.com/docs/features/access-control/grants/grants-explained)
+
+Repeat AT-06 from the same external network using the unapproved tailnet identity while keeping the Minecraft account allowlisted. Verify the TCP connection cannot be established. With cross-play enabled, verify the Bedrock client receives no server response at the same address that worked for the approved identity. A Minecraft allowlist rejection indicates the connection reached the server and fails this test.
 
 ## AT-08 No public exposure
 
@@ -51,3 +55,13 @@ During a 30-minute session, the Mac remains responsive, no sustained memory-pres
 ## AT-13 Secrets
 
 A repository scan finds no Tailscale auth keys, Floodgate private keys, `.env`, world data, or player-sensitive files.
+
+## AT-14 Cross-Mac restore
+
+**Given** a backup taken on the development Mac of a world containing a recognizable test sign, **when** a second Apple Silicon Mac clones the repository fresh, creates `.env` from `.env.example`, passes preflight, and restores that backup, **then**:
+
+- The server starts and the test sign is present.
+- The running Java, Minecraft, Paper, and plugin versions match the backup's version manifest, and the archive passes its checksum.
+- The allowlist and operator list are unchanged.
+- The backup contained no `.env` file, and no machine-specific settings were committed to Git (repeat AT-13).
+- After the move, the old host refuses to start the world because its profile no longer marks it as the active host.
