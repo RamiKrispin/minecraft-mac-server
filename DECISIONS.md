@@ -16,6 +16,8 @@
 
 **Consequence:** Docker Desktop adds a lightweight Linux VM and its own networking layer. Host port bindings must be reviewed carefully.
 
+**Confirmed (2026-12-05):** Docker Desktop is the runtime, rather than a native LaunchDaemon. Docker Desktop starts only after a user signs in, so every restart of the host Mac, including planned macOS updates, needs a sign-in before the server returns. Docker Desktop is set to start at sign-in, and the server uses `restart: unless-stopped`.
+
 ## ADR-003 — Tailscale for remote access
 
 **Decision:** Use Tailscale for the private external-access baseline.
@@ -37,3 +39,11 @@
 **Decision:** Do not publish the server directly to the Internet in phase one.
 
 **Why:** Public exposure introduces bot scanning, denial-of-service risk, IP disclosure, account abuse, and substantially higher operational burden.
+
+## ADR-006 — FileVault on, manual unlock after a power outage
+
+**Decision:** Keep FileVault enabled on the host Mac and do not enable automatic login. After a power outage, crash, or restart, the operator unlocks the Mac by typing the password.
+
+**Why:** Disk encryption protects the Mac's personal files and the world, backups staged locally, and the Floodgate key. Automatic login cannot be used with FileVault. The operator accepts that the server stays down until someone signs in.
+
+**Consequence:** The host Mac restarts automatically after a power failure (`pmset autorestart 1`) and then waits at the unlock screen. Once the operator signs in, Docker Desktop starts and brings the server back without further steps. Recovery time depends on the operator being available. Revisit this if unattended recovery becomes a requirement.
