@@ -40,9 +40,9 @@ Read, in order, before any work: `PROJECT_CHARTER.md`, `DECISIONS.md`, this file
 
 ### Before starting a version
 
-Before any work on a version, analyze its steps in `ai/IMPLEMENTATION_PLAN.md` and report, before writing code:
+Before any work on a version, analyze its steps in `ai/IMPLEMENTATION_PLAN.md` and report the following before writing code. Save it in the version plan file (item 5):
 
-1. The steps, in order, and which can run in parallel.
+1. The steps, in order, and their dependencies at the sub-step level. Run work in parallel whenever possible: any sub-step that does not need another sub-step's output starts at once, even when its parent step has a later sub-step that must wait. Group the sub-steps into parallel waves (all sub-steps in a wave run at the same time; a wave starts when the sub-steps it needs have merged) and name the exact sub-steps each wait depends on.
 2. The complexity of each step (low, medium, high) and why: unknowns, security sensitivity, hardware-dependent testing, amount of new code.
 3. A recommended model and effort level for the version, and for any step that differs. Use this as a starting guide:
 
@@ -55,7 +55,9 @@ Before any work on a version, analyze its steps in `ai/IMPLEMENTATION_PLAN.md` a
 
 4. The acceptance tests the version must pass and anything that needs the operator (devices, accounts, passwords).
 
-Wait for the operator to confirm the model and effort before starting.
+5. Save the analysis as `ai/plans/vX.Y.Z-plan.md` before development starts. The file holds a table with one row per step and sub-step, with the columns: number, step or sub-step, complexity, why, and model and effort. It also has a waves table (wave, sub-milestone branch, sub-steps, waits on), and it lists the acceptance tests, the operator inputs, and the decisions expected. No work on a version starts until this file exists.
+
+Wait for the operator to confirm the plan file, model and effort before starting.
 
 ### Decisions
 
@@ -71,7 +73,7 @@ Wait for the operator to confirm the model and effort before starting.
 ## Git workflow
 
 1. Start each version from the current `main` commit. Create a version branch named `dev/vX.Y.Z`.
-2. Create one branch per sub-milestone from the version branch after its prerequisites have merged. Name it `milestone/vX.Y.Z/<slug>`, for example `milestone/v0.0.3/backups`. Parallel tasks start from the same prerequisite commit, each in its own Git worktree.
+2. Create one branch per sub-milestone from the version branch after its prerequisites have merged. A sub-milestone is a group of sub-steps with the same prerequisites, as listed in the plan's waves table, so independent sub-steps of one step may be split into separate sub-milestones that run in parallel. Name it `milestone/vX.Y.Z/<slug>`, for example `milestone/v0.0.3/backups`. Parallel tasks start from the same prerequisite commit, each in its own Git worktree.
 3. Develop and test each sub-milestone on its own branch, then merge it into the version branch. Sub-milestones merge without pull requests.
 4. After all sub-milestones merge, review the full version diff against `main` and run the version's acceptance tests on the integrated result. Fix findings on sub-milestone branches, merge, and repeat the affected checks.
 5. Release by pull request:
