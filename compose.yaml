@@ -1,0 +1,18 @@
+# Entry point for "docker compose". Run from the repository root.
+#
+# This file only wires the version pins in. The server itself (ports, volume,
+# environment) is defined in compose.minecraft.yaml.
+#
+# config/versions.env is the single source of the version pins. A version
+# upgrade edits that file (and records the evidence in config/versions.md);
+# neither Compose file changes.
+#
+# Precedence: a variable exported in your shell or set in .env overrides
+# config/versions.env. Never set a pin name in either place. "make config"
+# fails if one is set; a plain "docker compose" command does not check.
+include:
+  - path: compose.minecraft.yaml
+    # Relative paths, such as MC_DATA_DIR=./runtime/data, start here.
+    project_directory: .
+    env_file:
+      - config/versions.env

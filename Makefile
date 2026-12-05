@@ -19,10 +19,18 @@ preflight:
 	@./scripts/preflight.sh
 
 # --quiet keeps the resolved configuration, including secrets from .env,
-# off the screen.
+# off the screen. The loop stops a shell variable or .env line from silently
+# overriding a version pin.
 config:
 	@test -f compose.yaml || { echo "error: compose.yaml not found in the repository root." >&2; exit 1; }
 	@test -f .env || { echo "error: .env not found. Run 'cp .env.example .env', then fill in the required values." >&2; exit 1; }
+	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
+	@for key in $$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' $(VERSIONS_FILE)); do \
+		if printenv "$$key" >/dev/null || grep -Eq "^[[:space:]]*(export[[:space:]]+)?$$key[[:space:]]*[=:]" .env; then \
+			echo "error: $$key is set in your shell or .env and would override the pin in $(VERSIONS_FILE). Remove it." >&2; \
+			exit 1; \
+		fi; \
+	done
 	@docker compose config --quiet
 	@echo "Compose configuration is valid."
 
