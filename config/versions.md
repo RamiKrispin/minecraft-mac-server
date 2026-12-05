@@ -1,10 +1,12 @@
 # Version pins
 
-**Status:** Proposed, pending operator decision 1. Checked on 2026-12-05.
+**Status:** Approved by the operator on 2026-12-05 (decision 1, option A). Checked on 2026-12-05. `java -version` in a container has not been run yet.
 
 `config/versions.env` is the single machine-readable record of the pins. This file explains them and holds the evidence.
 
 ## Pinned set
+
+The decision is recorded in `ai/plans/v0.0.1-plan.md`.
 
 | Item | Pin | Details |
 |---|---|---|
