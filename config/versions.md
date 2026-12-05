@@ -1,6 +1,6 @@
 # Version pins
 
-**Status:** Approved by the operator on 2026-12-05 (decision 1, option A). Checked on 2026-12-05. `java -version` in a container has not been run yet.
+**Status:** Approved by the operator on 2026-12-05 (decision 1, option A). Checked on 2026-12-05. ARM64 manifest and `java -version` verified.
 
 `config/versions.env` is the single machine-readable record of the pins. This file explains them and holds the evidence.
 
@@ -13,7 +13,7 @@ The decision is recorded in `ai/plans/v0.0.1-plan.md`.
 | Container image | `itzg/minecraft-server:2026.11.1-java25` | Latest itzg release, published 2026-11-23 |
 | Image index digest | `sha256:0634ff76eee896c7e9760a35117d24fad394857d10bc8c1d9bc7f7ff7deef3c2` | Multi-arch index |
 | ARM64 manifest | `sha256:5422bfceb2bbe80f27892fffada6b2f61058a3bd55947667b4f307c11fb68261` | `linux/arm64` |
-| Java | major 25 | Image config reports `jdk-25.0.5.1+2` (indirect, see below) |
+| Java | major 25 | `java -version` in a container reports Temurin `25.0.5.1+2` (see below) |
 | Minecraft | 26.3 | Released 2026-09-15; Mojang metadata requires Java 25 |
 | Paper | build 273, channel `STABLE` | Built 2026-12-01T09:41:35Z |
 | Paper jar | `paper-26.3-273.jar`, 55322066 bytes | SHA-256 `2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364`, as published by the API; the jar was not downloaded |
@@ -70,21 +70,17 @@ curl -sS -A "version-check-client/1.0" https://fill.papermc.io/v3/projects/paper
 {"id":273,"channel":"STABLE","time":"2026-12-01T09:41:35Z","sha256":"2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364","size":55322066,"name":"paper-26.3-273.jar"}
 ```
 
-### Docker engine (not running)
+### Docker engine (passed)
 
 ```sh
-docker info --format '{{.ServerVersion}}'
+docker info --format '{{.ServerVersion}} {{.OSType}}/{{.Architecture}} {{.OperatingSystem}}'
 ```
 
 ```text
-failed to connect to the docker API at unix://$HOME/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix $HOME/.docker/run/docker.sock: connect: no such file or directory
+29.9.3 linux/aarch64 Docker Desktop
 ```
 
-Exit status 1. The home directory path is replaced with `$HOME`.
-
-### Java runtime (blocked)
-
-**Blocker:** the Docker engine was not running, so the image was not pulled and `java -version` was not run. Start Docker Desktop, then run:
+### Java runtime (passed)
 
 ```sh
 . config/versions.env
@@ -92,14 +88,17 @@ docker pull --platform linux/arm64 "$MINECRAFT_IMAGE"
 docker run --rm --network none --entrypoint java "$MINECRAFT_IMAGE" -version
 ```
 
-This runs only `java`: it does not start the server or accept the EULA. Expect major version 25.
+```text
+openjdk version "25.0.5.1" 2026-11-17 LTS
+OpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)
+OpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)
+```
 
-**Indirect evidence only:** the ARM64 image config blob (`sha256:edc38b673b4ab6d71d5030dcdcb21ad59f9c0f8b9cdf4ac3dcf5adf25065a4ed`) sets `JAVA_VERSION=jdk-25.0.5.1+2`, and its build history fetches the Temurin 25 aarch64 JRE.
+This runs only `java`: it does not start the server or accept the EULA. `uname -m` in the same image reports `aarch64`, and `docker image inspect` reports `linux/arm64`.
 
-**Download size:** the ARM64 manifest lists 25 layers totalling 364549699 compressed bytes (about 365 MB), plus a 20672-byte config. The size on disk after unpacking was not measured.
+**Download size:** the ARM64 manifest lists 25 layers totalling 364549699 compressed bytes (about 365 MB), plus a 20672-byte config. Docker reports a local image size of 1380158144 bytes (about 1.4 GB).
 
 ## Not verified
 
-- `java -version` in a container (blocked above).
 - That the image installs Paper 26.3 build 273 and that the server boots. That is a 0.0.2 check and needs explicit EULA acceptance.
 - Geyser and Floodgate behaviour on this set (0.2.0).
