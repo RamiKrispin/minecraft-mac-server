@@ -32,6 +32,8 @@ You decide these.
 
 These describe the current state of this Mac, as detected by preflight. They can change, for example after a macOS update.
 
+`make preflight` only compares these rows with the Mac. `make profile` writes them and keeps the previous copy under `runtime/profile-backups/`. Write a literal pipe inside a cell as `\|`.
+
 | Detected field | Value |
 |---|---|
 | Mac model | |

@@ -1,22 +1,31 @@
 # Thin wrappers. No target starts containers or changes the Mac.
+# Only "profile" writes repository files (config/site-profile.md and its backup).
 # Run from the repository root. Compatible with GNU make 3.81 (macOS).
 
 .DEFAULT_GOAL := help
 
 # "config" and "versions" must be phony: config/ is also a directory.
-.PHONY: help preflight config versions
+.PHONY: help preflight profile test config versions
 
 VERSIONS_FILE := config/versions.env
 
 help:
 	@echo "Targets:"
 	@echo "  make preflight  Check whether this Mac is ready (scripts/preflight.sh)"
+	@echo "  make profile    Write the detected rows of config/site-profile.md"
+	@echo "  make test       Test preflight validation in temporary folders"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
 
 preflight:
 	@./scripts/preflight.sh
+
+profile:
+	@./scripts/preflight.sh --write-profile
+
+test:
+	@./scripts/test-preflight.sh
 
 # --quiet keeps the resolved configuration, including secrets from .env,
 # off the screen. The loop stops a shell variable or .env line from silently
