@@ -49,9 +49,12 @@ SRV_VERSIONS_REL=config/versions.env
 SRV_DEFAULT_TIMEOUT=600
 SRV_VOLUMES_ROOT=/Volumes     # external drives mount here (tests replace it)
 SRV_POLL=5                    # seconds between health checks
-# Lines Paper writes when it saves the world on stop.
+# Lines Paper writes when it saves the world on stop. Checked on Paper 26.3
+# build 273 (2026-12-06): after "Saving worlds" it saves each dimension and ends
+# with "All RegionFile I/O tasks to complete". Older Minecraft versions end with
+# "All dimensions are saved" instead, so either counts as the end of the save.
 SRV_SAVE_START='Saving worlds'
-SRV_SAVE_DONE='All dimensions are saved'
+SRV_SAVE_DONE='All RegionFile I/O tasks to complete|All dimensions are saved'
 # Files Compose would load on top of compose.yaml, or instead of it.
 SRV_OVERRIDE_FILES="compose.override.yaml compose.override.yml docker-compose.yaml docker-compose.yml docker-compose.override.yaml docker-compose.override.yml"
 # Variables that change which files, project, or settings Compose uses.
@@ -644,14 +647,15 @@ clean_stop() {
     log=""
   fi
   started=$(printf '%s\n' "$log" | grep -F "$SRV_SAVE_START" | tail -1)
-  done_line=$(printf '%s\n' "$log" | grep -F "$SRV_SAVE_DONE" | tail -1)
+  done_line=$(printf '%s\n' "$log" | grep -E "$SRV_SAVE_DONE" | tail -1)
   if [ -n "$started" ] && [ -n "$done_line" ]; then
     pass "The log of this stop shows the world save"
     note "${started##*]: }"
     note "${done_line##*]: }"
   else
     fail "The log of this stop shows the world save"
-    note "Expected the lines '$SRV_SAVE_START' and '$SRV_SAVE_DONE'. Run 'make logs' to read the end of the log."
+    note "Expected '$SRV_SAVE_START', then the end of the save ('All RegionFile I/O tasks to complete')."
+    note "Run 'make logs' to read the end of the log."
     bad=1
   fi
   [ "$bad" -eq 0 ]
