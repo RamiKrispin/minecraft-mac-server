@@ -187,6 +187,8 @@ status_ping() {
 # Names, types, modes, owners, sizes, times, and checksums under a folder.
 snapshot() {
   [ -e "$1" ] || { printf 'missing\n'; return; }
+  # The folder itself, also when it cannot be entered.
+  /usr/bin/stat -f '%p|%u|%g|%m' "$1"
   (
     cd "$1" 2>/dev/null || exit 0
     find . -path ./.git -prune -o -exec /usr/bin/stat -f '%N|%HT|%p|%u|%g|%z|%m' {} + 2>/dev/null | sort
