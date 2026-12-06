@@ -85,6 +85,13 @@ Wait for the operator to confirm the plan file, model and effort before starting
 6. Nothing is merged, pushed, or tagged without the operator's explicit approval.
 7. When working in a worktree, every "how to test" section starts with a `cd` to the worktree's absolute path in its own code block.
 
+## Test and execution scripts
+
+- Whenever tests or code must be executed and it takes more than 2–3 lines of commands, write a bash script that holds all the steps instead of listing the commands. A "how to test" section then gives the command that runs the script.
+- The script prints clear output: each step by name with `PASS`, `FAIL`, or `SKIP`, and a summary at the end. It exits nonzero if any step fails.
+- The script also saves the same results to a text file under `tmp/` for validation, for example `tmp/test-results/<name>-<timestamp>.txt`. `tmp/` is Git-ignored.
+- Scripts never print or save secrets: no `.env` values and no RCON password. Check the Compose configuration with `make config`, never with a bare `docker compose config`, which prints the password.
+
 ## Resources and sessions
 
 - Start every new step (sub-milestone, review, or decision file) in a new session. Do not carry one long conversation across steps.

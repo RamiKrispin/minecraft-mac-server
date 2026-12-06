@@ -14,3 +14,6 @@ backups/
 
 # macOS
 .DS_Store
+
+# Test results and other scratch output
+tmp/
