@@ -34,10 +34,19 @@ services:
       ONLINE_MODE: "TRUE"
       ENABLE_WHITELIST: "TRUE"
       ENFORCE_WHITELIST: "TRUE"
-      # RCON is used inside the container only, for a clean stop and backups.
+      # RCON is used inside the container only, for a clean stop and backups,
+      # through "docker exec <container> rcon-cli". Port 25575 is never
+      # published. Leave RCON_PASSWORD out entirely: the image then generates a
+      # new random password at every start, so it never appears in
+      # "docker inspect". Setting it, even to an empty value, would replace the
+      # generated one. The image writes the password into the data folder
+      # (.rcon-cli.env, .rcon-cli.yaml, server.properties).
       ENABLE_RCON: "TRUE"
-      RCON_PASSWORD: "${RCON_PASSWORD:?RCON_PASSWORD is required. Generate one with 'openssl rand -base64 24' and set it in .env}"
       STOP_DURATION: "100"
+      # World folder name inside the data folder (<data folder>/world/level.dat).
+      # Fixed here, not a machine setting, so every Mac and every script agrees
+      # on where the saved world is.
+      LEVEL: "world"
     volumes:
       # Long syntax: the source is always a folder on this Mac, never a named
       # Docker volume.
@@ -45,4 +54,7 @@ services:
         source: ${MC_DATA_DIR:?MC_DATA_DIR is required. Set it in .env}
         target: /data
         bind:
-          create_host_path: true
+          # Never create a missing folder: a mistyped path or an unplugged drive
+          # must stop the start, not become an empty world. "make data-init"
+          # creates the folder and the first world.
+          create_host_path: false
