@@ -319,6 +319,12 @@ operator_accepted_eula() {
     sed -n 's/^MINECRAFT_EULA=//p' "$ROOT/.env" | tail -n 1 | tr -d '\r' | grep -qix 'true'
 }
 
+# Writes the test project name over any mention of the real one in a copied file.
+rename_in_copy() {
+  [ -f "$WORK/$1" ] || return 0
+  sed "s/$REAL_PROJECT/$TEST_PROJECT/g" "$WORK/$1" >"$T/renamed" && cat "$T/renamed" >"$WORK/$1"
+}
+
 # A throwaway .env and the test project name. The EULA value is the operator's:
 # TRUE only if it is TRUE in the .env of this checkout.
 prepare_checkout() {
@@ -326,6 +332,8 @@ prepare_checkout() {
   operator_accepted_eula && eula=TRUE
   sed "s/^name: .*/name: $TEST_PROJECT/" "$WORK/compose.yaml" >"$T/compose.yaml" &&
     cp "$T/compose.yaml" "$WORK/compose.yaml" &&
+    rename_in_copy Makefile &&
+    rename_in_copy scripts/server.sh &&
     (
       umask 077
       sed -e "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/$DATA_NAME|" \
@@ -635,8 +643,9 @@ check_up_and_stop() { # check_up_and_stop JAVA MINECRAFT BUILD
   pass "make up started the saved world"
   BASELINE_UP=1
   ready=$(printf '%s\n' "$OUT" | grep '^ready:' | head -n 1)
-  printf '%s' "$ready" | grep -qF "$1" && printf '%s' "$ready" | grep -qF "$2" &&
-    printf '%s' "$ready" | grep -qF "$3"
+  printf '%s' "$ready" | grep -qE "Java $1([^0-9]|\$)" &&
+    printf '%s' "$ready" | grep -qE "Minecraft ${2//./\\.}([^0-9.]|\$)" &&
+    printf '%s' "$ready" | grep -qE "Paper (build |${2//./\\.}-)?$3([^0-9]|\$)"
   check $? "the ready line names Java $1, Minecraft $2, and Paper build $3" \
     "no 'ready:' line naming Java $1, Minecraft $2, and Paper build $3"
   [ "$(inspect "$id" '{{.State.Health.Status}}')" = "healthy" ]
@@ -691,7 +700,7 @@ expect_gate_refusal() { # expect_gate_refusal DESCRIPTION REASON-REGEX [VAR=VALU
   before=$(snapshot "$DATA")
   run "make up, $what" env UP_TIMEOUT=180 "$@" make --no-print-directory -C "$WORK" up
   after=$(snapshot "$DATA")
-  [ "$RC" -ne 0 ] && has_re "$reason"
+  [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -v '^  PASS' | grep -qiE -- "$reason"
   check $? "refused with $what, and says why" "not refused for $what (exit $RC)"
   [ -z "$(running_test_containers)" ] && ! port_in_use "$RCON_PORT"
   check $? "no server is running and $RCON_PORT is closed" "a server is running after $what"
@@ -724,12 +733,18 @@ check_start_gate() {
   restore_copy
   expect_gate_refusal "a version pin overridden in the shell" "PAPER_BUILD" PAPER_BUILD=1
 
-  # No override file or variable: only the check of the created container can
-  # catch these two.
+  # No override file or variable: the checks of the resolved configuration and
+  # of the created container must catch these three.
   awk -v p="$RCON_PORT" '{ print }
     $0 == "    ports:" { print "      - \"127.0.0.1:" p ":" p "\"" }' \
     "$T/compose.minecraft.good" >"$WORK/compose.minecraft.yaml"
-  expect_gate_refusal "an extra port in the Compose file" "$RCON_PORT"
+  expect_gate_refusal "an extra port in the Compose file" "$RCON_PORT|exactly one port"
+  [ -z "$(all_test_containers)" ]
+  check $? "the refused container was removed"
+  restore_copy
+  # Still one port, so only the created container shows that it is wrong.
+  sed "s/published: \"$GAME_PORT\"/published: \"$RCON_PORT\"/" "$T/compose.minecraft.good" >"$WORK/compose.minecraft.yaml"
+  expect_gate_refusal "the game port published as $RCON_PORT" "$RCON_PORT"
   [ -z "$(all_test_containers)" ]
   check $? "the refused container was removed"
   restore_copy
