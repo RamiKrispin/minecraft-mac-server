@@ -542,7 +542,8 @@ wait_healthy() {
       info "Still starting (${elapsed}s, health: $ST_HEALTH)"
       next=$((next + 30))
     fi
-    sleep "$SRV_POLL"
+    # Poll every second at first, so a crash loop is caught on its first restart.
+    if [ "$elapsed" -lt 30 ]; then sleep 1; else sleep "$SRV_POLL"; fi
   done
 }
 
