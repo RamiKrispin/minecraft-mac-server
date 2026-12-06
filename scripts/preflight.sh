@@ -1264,7 +1264,7 @@ EOF
 }
 
 # --- 4.4 Site profile: writing ----------------------------------------------
-# Provisional (decision 2, option C): reached only through --write-profile.
+# Decision 2 (2026-12-05, option C): reached only through --write-profile.
 # Nothing in the default run calls anything in this section.
 
 profile_write_error() {
