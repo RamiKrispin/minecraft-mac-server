@@ -91,6 +91,7 @@ Wait for the operator to confirm the plan file, model and effort before starting
 - The script prints clear output: each step by name with `PASS`, `FAIL`, or `SKIP`, and a summary at the end. It exits nonzero if any step fails.
 - The script also saves the same results to a text file under `tmp/` for validation, for example `tmp/test-results/<name>-<timestamp>.txt`. `tmp/` is Git-ignored.
 - Scripts never print or save secrets: no `.env` values and no RCON password. Check the Compose configuration with `make config`, never with a bare `docker compose config`, which prints the password.
+- Before asking the operator to approve merging a branch, provide a test script they can run themselves, following the rules above. The same message as the merge request gives the exact command to run it, including the worktree's absolute path, and says what a good result looks like. Do not wait for the operator to ask.
 
 ## Resources and sessions
 
