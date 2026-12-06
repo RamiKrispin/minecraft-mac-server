@@ -44,13 +44,20 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 - Minecraft whitelist enabled.
 - Minimal operator list; do not grant `op` casually.
 - Java `online-mode=true`.
-- RCON used only inside the container, with a generated password, for clean stops and backups. Never publish port 25575 on the Mac.
+- RCON used only inside the container, for clean stops and backups. The image generates a new random password at every start; none is stored in `.env` or Compose, and `docker inspect` shows none. Scripts reach RCON only through `docker exec ... rcon-cli`. Never publish port 25575 on the Mac.
+- The start gate (`make up`) refuses to start when the container would publish any port other than TCP 25565 on the bind address, run an image or version other than the pins, or when a Compose override or a pin override is in play.
+- A missing data folder never becomes an empty world: only `make data-init`, run by the operator, creates one.
+- `.env` readable only by you (mode 600). Preflight checks it.
 - macOS firewall enabled.
 - FileVault enabled.
 - Automatic backup plus restore test.
 - Official sources for Paper, Geyser, Floodgate, and plugins.
 - Secrets excluded through `.gitignore` and scanning.
 - Weekly or risk-based update review.
+
+## Where the RCON password lives
+
+The pinned image always writes the generated password to `/data/.rcon-cli.env`, `/data/.rcon-cli.yaml`, and the `rcon.password` line of `/data/server.properties`, which are inside the world data folder on the Mac. They are readable by anyone who can read that folder. Release 0.0.3 backups must leave them out or scrub them, and a copy of the data folder must not be shared as is. The password changes at every start, so a leaked old value stops working after a restart.
 
 ## Floodgate key
 
