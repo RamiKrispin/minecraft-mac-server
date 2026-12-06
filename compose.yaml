@@ -10,6 +10,15 @@
 # Precedence: a variable exported in your shell or set in .env overrides
 # config/versions.env. Never set a pin name in either place. "make config"
 # fails if one is set; a plain "docker compose" command does not check.
+
+# Fixed project name, so the container, its network, and every command find the
+# same server whatever this folder or a Git worktree is called. The container is
+# minecraft-mac-server-minecraft-1. COMPOSE_PROJECT_NAME or "docker compose -p"
+# would override it: never set either for the real server. A test that starts a
+# server from a copy of this repository must set its own project name, or it
+# would replace the real server's container.
+name: minecraft-mac-server
+
 include:
   - path: compose.minecraft.yaml
     # Relative paths, such as MC_DATA_DIR=./runtime/data, start here.
