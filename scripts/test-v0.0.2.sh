@@ -289,7 +289,7 @@ check_no_rcon_variable() { # check_no_rcon_variable CONTAINER
 # --- The temporary checkout --------------------------------------------------
 
 combine() {
-  local base branch tree
+  local base branch tree merged rc
   base=$(git -C "$ROOT" rev-parse HEAD) || return 1
   printf '  base: %s (%s)\n' "$(git -C "$ROOT" rev-parse --short HEAD)" \
     "$(git -C "$ROOT" branch --show-current)"
@@ -297,10 +297,15 @@ combine() {
     git -C "$ROOT" rev-parse -q --verify "refs/heads/$branch" >/dev/null || continue
     git -C "$ROOT" merge-base --is-ancestor "refs/heads/$branch" "$base" && continue
     printf '  combined with %s: %s\n' "$branch" "$(git -C "$ROOT" rev-parse --short "refs/heads/$branch")"
-    tree=$(git -C "$ROOT" merge-tree --write-tree "$base" "refs/heads/$branch") || {
+    # Both branches append to the status note. A conflict under ai/ does not
+    # matter here; a conflict anywhere else does.
+    merged=$(git -C "$ROOT" merge-tree --write-tree --name-only --no-messages "$base" "refs/heads/$branch")
+    rc=$?
+    tree=$(printf '%s\n' "$merged" | head -n 1)
+    if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && printf '%s\n' "$merged" | sed 1d | grep -qv '^ai/'; }; then
       printf '  conflict while combining %s\n' "$branch"
       return 1
-    }
+    fi
     base=$(GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@localhost \
       GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@localhost \
       git -C "$ROOT" commit-tree "$tree" -p "$base" -p "refs/heads/$branch" -m "throwaway test combination") || return 1
