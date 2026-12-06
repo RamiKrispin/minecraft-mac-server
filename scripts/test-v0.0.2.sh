@@ -274,6 +274,30 @@ EOF
   fi
 }
 
+# The world was saved: "Saving worlds", then the end of the save. Paper 26.3
+# ends with "All RegionFile I/O tasks to complete"; older versions also write
+# "All dimensions are saved".
+log_shows_save() {
+  printf '%s\n' "$1" | awk '
+    /Saving worlds/ { started = 1 }
+    started && /All RegionFile I\/O tasks to complete|All dimensions are saved/ { saved = 1 }
+    END { exit !saved }'
+}
+
+# The save check itself, on Paper 26.3 stop lines and on a save that was cut off.
+check_save_matcher() {
+  local cut full
+  cut='[Server thread/INFO]: Stopping server
+[Server thread/INFO]: Saving worlds
+[Server thread/INFO]: Waiting for all RegionFile I/O tasks to complete...'
+  full="$cut
+[Server thread/INFO]: All RegionFile I/O tasks to complete"
+  log_shows_save "$full"
+  check $? "the save check accepts Paper 26.3's stop lines"
+  ! log_shows_save "$cut"
+  check $? "the save check rejects a save that did not finish"
+}
+
 check_no_rcon_variable() { # check_no_rcon_variable CONTAINER
   local names
   names=$(env_names "$1")
@@ -569,7 +593,7 @@ check_data_init() {
   check $? "the server is stopped afterwards" "the server is still running after make data-init"
   id=$(all_test_containers | head -n 1)
   if [ -n "$id" ]; then
-    container_log "$id" | grep -qF "All dimensions are saved"
+    log_shows_save "$(container_log "$id")"
     check $? "the log shows the world was saved" "no world-save line in the data-init log"
   else
     note "make data-init removed its container, so its log was not checked here."
@@ -685,10 +709,9 @@ check_up_and_stop() { # check_up_and_stop JAVA MINECRAFT BUILD
   [ "$(inspect "$id" '{{.State.ExitCode}}')" = "0" ]
   check $? "the container exited with code 0 (not killed)"
   log=$(container_log "$id" "$started")
-  show "$(printf '%s\n' "$log" | grep -E 'Stopping (the )?server|Saving worlds|All dimensions are saved')"
-  printf '%s\n' "$log" | grep -qE 'Stopping (the )?server' &&
-    printf '%s\n' "$log" | grep -qF 'Saving worlds' &&
-    printf '%s\n' "$log" | grep -qF 'All dimensions are saved'
+  show "$(printf '%s\n' "$log" |
+    grep -E 'Stopping (the )?server|Saving worlds|All RegionFile I/O tasks to complete|All dimensions are saved')"
+  printf '%s\n' "$log" | grep -qE 'Stopping (the )?server' && log_shows_save "$log"
   check $? "the log shows the world save and a clean shutdown (AT-03)" \
     "the shutdown or world-save lines are missing (AT-03)"
   saved_at=$(/usr/bin/stat -f '%m' "$DATA/world/level.dat" 2>/dev/null || echo 0)
@@ -805,6 +828,9 @@ release_checks() {
     fail "the copy could act on your real server; nothing else was run"
     return
   fi
+
+  step "The shutdown log check"
+  check_save_matcher
 
   step "Local files are ignored by Git"
   check_ignored_files
