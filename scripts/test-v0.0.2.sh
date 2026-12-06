@@ -700,7 +700,7 @@ expect_gate_refusal() { # expect_gate_refusal DESCRIPTION REASON-REGEX [VAR=VALU
 }
 
 restore_copy() {
-  rm -f "$WORK/compose.override.yaml"
+  rm -f "$WORK/compose.override.yaml" "$WORK/docker-compose.override.yml"
   cp -p "$T/env.good" "$WORK/.env"
   cp "$T/compose.minecraft.good" "$WORK/compose.minecraft.yaml"
 }
@@ -711,6 +711,9 @@ check_start_gate() {
   printf 'services:\n  minecraft:\n    ports:\n      - "127.0.0.1:%s:%s"\n' \
     "$RCON_PORT" "$RCON_PORT" >"$WORK/compose.override.yaml"
   expect_gate_refusal "a compose.override.yaml that publishes $RCON_PORT" "override"
+  restore_copy
+  printf 'services: {}\n' >"$WORK/docker-compose.override.yml"
+  expect_gate_refusal "a docker-compose.override.yml next to compose.yaml" "docker-compose|override"
   restore_copy
   expect_gate_refusal "COMPOSE_FILE set" "COMPOSE_FILE" COMPOSE_FILE=compose.yaml
   expect_gate_refusal "COMPOSE_ENV_FILES set" "COMPOSE_ENV_FILES" COMPOSE_ENV_FILES=.env
