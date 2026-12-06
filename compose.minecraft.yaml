@@ -1,0 +1,48 @@
+# The Minecraft server service. Included by compose.yaml, which supplies the
+# version pins from config/versions.env. Do not run this file by itself.
+# Machine settings come from .env (see .env.example).
+services:
+  minecraft:
+    image: ${MINECRAFT_IMAGE:?MINECRAFT_IMAGE is not set. Run Compose through compose.yaml, which reads config/versions.env}
+    platform: linux/arm64
+    restart: unless-stopped
+    # On stop, the image sends "stop" to the server and kills it if it is still
+    # running after STOP_DURATION seconds (image default: 60). Docker kills the
+    # container after stop_grace_period, so keep it longer than STOP_DURATION.
+    stop_grace_period: 2m
+    healthcheck:
+      test: ["CMD", "mc-health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 2m
+    ports:
+      # Java game port only. ":-" applies the loopback default when
+      # MC_BIND_ADDRESS is unset or empty, so it never falls back to all
+      # interfaces. Never add RCON (25575) here.
+      - target: 25565
+        published: "25565"
+        host_ip: ${MC_BIND_ADDRESS:-127.0.0.1}
+        protocol: tcp
+    environment:
+      # Only the operator accepts the EULA, by setting MINECRAFT_EULA in .env.
+      EULA: "${MINECRAFT_EULA:-FALSE}"
+      TYPE: "PAPER"
+      VERSION: "${MINECRAFT_VERSION:?MINECRAFT_VERSION is not set in config/versions.env}"
+      PAPER_BUILD: "${PAPER_BUILD:?PAPER_BUILD is not set in config/versions.env}"
+      MEMORY: "${MC_HEAP_SIZE:?MC_HEAP_SIZE is required. Set it in .env}"
+      ONLINE_MODE: "TRUE"
+      ENABLE_WHITELIST: "TRUE"
+      ENFORCE_WHITELIST: "TRUE"
+      # RCON is used inside the container only, for a clean stop and backups.
+      ENABLE_RCON: "TRUE"
+      RCON_PASSWORD: "${RCON_PASSWORD:?RCON_PASSWORD is required. Generate one with 'openssl rand -base64 24' and set it in .env}"
+      STOP_DURATION: "100"
+    volumes:
+      # Long syntax: the source is always a folder on this Mac, never a named
+      # Docker volume.
+      - type: bind
+        source: ${MC_DATA_DIR:?MC_DATA_DIR is required. Set it in .env}
+        target: /data
+        bind:
+          create_host_path: true
