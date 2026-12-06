@@ -4,51 +4,30 @@
 
 Docker packages the Java runtime, Paper server, configuration, and persistent-volume mapping into a repeatable application definition. On macOS, Docker Desktop runs Linux containers inside a managed Linux VM.
 
-## Proposed Compose shape
+## Compose shape
 
-The exact image version must be pinned during implementation. The following is illustrative:
+The implementation is [compose.yaml](../compose.yaml), which includes [compose.minecraft.yaml](../compose.minecraft.yaml) and reads the version pins from [config/versions.env](../config/versions.env). Machine settings come from `.env`, documented in [.env.example](../.env.example). Those files are the reference.
 
-```yaml
-services:
-  minecraft:
-    image: itzg/minecraft-server:<PINNED_VERSION>
-    container_name: minecraft
-    restart: unless-stopped
-    ports:
-      - "25565:25565/tcp"
-      # Enable only with Geyser:
-      # - "19132:19132/udp"
-    environment:
-      EULA: "TRUE"
-      TYPE: "PAPER"
-      MEMORY: "4G"
-      ONLINE_MODE: "TRUE"
-      ENABLE_WHITELIST: "TRUE"
-      # Pin the Minecraft version after compatibility validation.
-      VERSION: "<PINNED_MINECRAFT_VERSION>"
-    volumes:
-      - ./data:/data
-    stop_grace_period: 2m
-    healthcheck:
-      test: ["CMD", "mc-health"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 2m
-```
+- The image is pinned by tag and digest, with a pinned Minecraft version and Paper build.
+- The Java port is published on loopback only. RCON (25575) is never published.
+- The EULA is accepted only when the operator sets `MINECRAFT_EULA=TRUE` in `.env`.
+- Online mode and the allowlist are on.
+- The service uses `restart: unless-stopped`, a two-minute stop grace period, and the `mc-health` check.
+
+Check the configuration with `make config`. A bare `docker compose config` prints the RCON password.
 
 ## Directory model
 
 ```text
-runtime/
+<repository>/
 ├── compose.yaml
+├── compose.minecraft.yaml
 ├── .env                  # ignored by Git
-├── data/                 # ignored; live world and server data
-├── backups/              # ignored or separately mounted
-└── logs/                 # optional export
+├── runtime/data/         # ignored; default folder for the world and server data
+└── tmp/                  # ignored; test results
 ```
 
-Do not store live world data inside this documentation repository unless the runtime directory is explicitly Git-ignored.
+Backups go to the folder set in `MC_BACKUP_DIR`, from release 0.0.3. Do not store live world data inside this repository outside the Git-ignored `runtime/` folder.
 
 ## Resource sizing
 

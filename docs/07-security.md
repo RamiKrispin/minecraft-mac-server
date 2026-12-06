@@ -44,7 +44,7 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 - Minecraft whitelist enabled.
 - Minimal operator list; do not grant `op` casually.
 - Java `online-mode=true`.
-- RCON disabled unless a specific secure administration use case exists.
+- RCON used only inside the container, with a generated password, for clean stops and backups. Never publish port 25575 on the Mac.
 - macOS firewall enabled.
 - FileVault enabled.
 - Automatic backup plus restore test.
