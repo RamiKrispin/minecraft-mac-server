@@ -10,7 +10,8 @@
 # unreferenced object in Git, which Git cleans up by itself.
 #
 # Results are printed and saved under tmp/test-results/ (ignored by Git).
-# Exit code: 0 when no step failed, 1 otherwise.
+# Result: PASS (exit 0), FAIL (exit 1), or INCOMPLETE when a check was skipped
+# (exit 1): a release check that did not run has not passed.
 
 set -u
 export LC_ALL=C
@@ -141,7 +142,7 @@ main() {
 
   step "Your local files are ignored by Git"
   local path source bad=0
-  for path in .env config/site-profile.md tmp/test-results/example.txt runtime/data/example; do
+  for path in .env .env.bak .env.local .env~ config/site-profile.md tmp/test-results/example.txt runtime/data/example; do
     source=$(git -C "$ROOT" check-ignore -v "$path" 2>/dev/null)
     case "$source" in
       .gitignore:*) printf '  ignored: %s\n' "$path" ;;
@@ -149,6 +150,11 @@ main() {
     esac
   done
   if [ "$bad" -eq 0 ]; then pass "all ignored by .gitignore"; else fail "some local files are not ignored"; fi
+  if git -C "$ROOT" check-ignore -q --no-index .env.example; then
+    fail ".env.example is ignored, so changes to it would be lost"
+  else
+    pass ".env.example is not ignored"
+  fi
   if [ -z "$(git -C "$ROOT" ls-files -- .env config/site-profile.md tmp runtime)" ]; then
     pass "none of them is tracked"
   else
@@ -190,15 +196,23 @@ main() {
   fi
   if printf '%s\n' "$resolved" | grep -qx 'eula=FALSE'; then pass "EULA is not accepted by default"; else fail "unexpected EULA value"; fi
 
-  step "Pinned image: ARM64 and Java 25"
+  local java_major
+  java_major=$(sed -n 's/^JAVA_MAJOR=//p' "$WORK/config/versions.env")
+  step "Pinned image: ARM64 and Java ${java_major:-(not pinned)}"
   if docker image inspect "$image" >/dev/null 2>&1; then
     LABEL="docker image inspect (platform)"; run docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}'
     if [ "$OUT" = "linux/arm64" ]; then pass "image is linux/arm64"; else fail "image platform is not linux/arm64"; fi
     LABEL="java -version in a throwaway container (no network)"
     run docker run --rm --pull never --network none --entrypoint java "$image" -version
-    if [ "$RC" -eq 0 ] && has 'version "25'; then pass "Java 25"; else fail "Java 25 not confirmed (exit $RC)"; fi
+    if [ "$RC" -eq 0 ] && [ -n "$java_major" ] &&
+      printf '%s\n' "$OUT" | grep -qE "version \"${java_major}[.\"]"; then
+      pass "Java $java_major"
+    else
+      fail "the pinned Java version was not confirmed (exit $RC)"
+    fi
   else
     skip "the pinned image is not on this Mac, and this script does not download it"
+    printf '  To download it: docker pull --platform linux/arm64 %s\n' "$image"
   fi
 
   step "Profile writing (make profile) on a throwaway profile"
@@ -256,17 +270,23 @@ main() {
 
 summary() {
   printf '\n=== Summary: %d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
-  if [ "$FAILED" -eq 0 ]; then printf 'Result: PASS\n'; else printf 'Result: FAIL\n'; fi
+  if [ "$FAILED" -ne 0 ]; then
+    printf 'Result: FAIL\n'
+  elif [ "$SKIPPED" -ne 0 ]; then
+    printf 'Result: INCOMPLETE (a check was skipped, so this is not a pass)\n'
+  else
+    printf 'Result: PASS\n'
+  fi
 }
 
 # main runs in the pipeline's subshell, so its status travels through a file.
 {
   main
-  printf '%s\n' "$FAILED" >"$TMP/failed"
+  printf '%s\n' "$((FAILED + SKIPPED))" >"$TMP/not-passed"
 } 2>&1 | tee "$RESULT"
 
 status=0
-[ "$(cat "$TMP/failed" 2>/dev/null)" = "0" ] || status=1
+[ "$(cat "$TMP/not-passed" 2>/dev/null)" = "0" ] || status=1
 if [ -s "$TMP/password" ] && grep -qFf "$TMP/password" "$RESULT"; then
   rm -f "$RESULT"
   echo "FAIL: the throwaway password appeared in the output; the results file was deleted." >&2

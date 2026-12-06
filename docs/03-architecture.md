@@ -57,7 +57,7 @@ flowchart LR
 |---|---:|---:|---|
 | Java clients | TCP | 25565 | LAN and approved Tailscale devices |
 | Bedrock bridge | UDP | 19132 | LAN and approved Tailscale devices when enabled |
-| RCON | TCP | 25575 | Disabled by default |
+| RCON | TCP | 25575 | Enabled inside the container only; never published on the Mac |
 | Query protocol | UDP | 25565 | Disabled unless specifically required |
 
 ## Trust boundaries

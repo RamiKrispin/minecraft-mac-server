@@ -1,18 +1,4 @@
-# Reference only. The implementation agent must pin and validate versions.
-services:
-  minecraft:
-    image: itzg/minecraft-server:<PINNED_VERSION>
-    restart: unless-stopped
-    ports:
-      - "25565:25565/tcp"
-      # - "19132:19132/udp" # Optional Geyser
-    environment:
-      EULA: "TRUE"
-      TYPE: "PAPER"
-      VERSION: "<PINNED_MINECRAFT_VERSION>"
-      MEMORY: "4G"
-      ONLINE_MODE: "TRUE"
-      ENABLE_WHITELIST: "TRUE"
-    volumes:
-      - ./data:/data
-    stop_grace_period: 2m
+# Superseded. The implemented configuration is compose.yaml and
+# compose.minecraft.yaml in the repository root, and machine settings are
+# documented in .env.example. This file defines nothing, so that nobody copies
+# a port open on every interface or a pre-accepted EULA from it.

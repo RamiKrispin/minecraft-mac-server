@@ -1,8 +1,12 @@
 # Local operator profile
 /config/site-profile.md
 
-# Runtime data and secrets
+# Runtime data and secrets. The patterns also cover copies of .env, which hold
+# the same password.
 .env
+.env.*
+.env~
+!.env.example
 runtime/
 data/
 backups/
