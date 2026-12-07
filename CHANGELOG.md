@@ -2,7 +2,40 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
-## 0.0.1 - unreleased
+## 0.0.2 - 2026-12-06
+
+First server boot: start Paper with a disposable world on the Mac's loopback address, stop it cleanly, and see when it is ready. Host power settings and recovery after a power outage.
+
+### Added
+
+- `make data-init`: first run only. Creates the data folder if needed, generates the world through the start gate, confirms the save, and stops. Leaves an existing world untouched and refuses a folder that holds other files.
+- `make up`: starts only when the saved world (`<MC_DATA_DIR>/world/level.dat`) is present, through the start gate, waits until healthy, and prints `ready:` with the running Java, Minecraft, and Paper versions.
+- The start gate (`scripts/server.sh`): refuses Compose override files and `COMPOSE_FILE`, `COMPOSE_PROJECT_NAME`, `COMPOSE_ENV_FILES`; runs preflight; creates the container without starting it and checks the real container (pinned image by digest, `linux/arm64`, bridge network, only TCP 25565 on the bind address, exactly the data folder on `/data`, pinned versions, no RCON password); removes it on any failure.
+- `make stop` (clean stop, confirms the world-save lines of this stop), `make logs`, and the read-only `make inspect`.
+- `make host-power` (with `DRY_RUN=1`): on a Mac whose profile role is `host`, sets AC-power sleep to never and restart after power failure on, then reads them back.
+- Preflight: role-aware power checks (FAIL on a host Mac), version pins overridden in `.env` or the shell, `.env` mode 600, a stale `RCON_PASSWORD` warning, and the target release read from the new `VERSION` file.
+- `scripts/test-v0.0.2.sh` with `--before-restart` and `--after-restart`, `scripts/test-lifecycle.sh`, `scripts/test-compose-runtime.sh`.
+- Docs: first run, start, stop, logs, inspect, ready, host power, recovery after a power outage (ADR-006), the start gate, and the data folder rule.
+
+### Changed
+
+- RCON password: no longer in `.env` or Compose. The image generates a new one at every start; `docker inspect` shows none. It lands in `.rcon-cli.env`, `.rcon-cli.yaml`, and `server.properties` in the data folder, which 0.0.3 backups must leave out or scrub.
+- Compose: fixed project name `minecraft-mac-server`; the data folder is never created by Compose (`create_host_path: false`); world name fixed as `world`.
+- Preflight: only `127.0.0.1` passes as the bind address before 0.2.0; the memory check has no tolerance over the Docker engine's memory.
+- `make profile` keeps the newest 10 profile backups. `make test` saves its results under `tmp/test-results/`.
+- `scripts/test-v0.0.1.sh` is replaced by `scripts/test-v0.0.2.sh`.
+
+### Known limits
+
+- Persistence across container recreation, backups, and restore are 0.0.3.
+- `make host-power` has not been applied on a real host Mac (none chosen yet); only its refusal and dry run were tested.
+- If `make up` times out waiting for healthy, the server is left running and the command says so.
+
+### Not run
+
+- A real host Mac, a Mac with less RAM, and `shellcheck`.
+
+## 0.0.1 - 2026-12-05
 
 Host readiness: check whether an Apple Silicon Mac is ready and validate its configuration. This release does not start a Minecraft server.
 
