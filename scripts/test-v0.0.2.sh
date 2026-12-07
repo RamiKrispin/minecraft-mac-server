@@ -10,7 +10,6 @@
 # - Only committed files are tested. They are copied to a temporary folder
 #   under tmp/, with a throwaway .env, profile, data folder, and its own
 #   Compose project name, so your server's container and world are never used.
-#   Until the lifecycle branch is merged, it is combined into that copy.
 # - It boots a real Paper server (disposable world, 127.0.0.1 only) only when
 #   MINECRAFT_EULA=TRUE is in your .env in this checkout. That one line is the
 #   only thing read from your .env; the script never accepts the EULA for you.
@@ -43,7 +42,6 @@ case "$#:${1:-}" in
 esac
 
 ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P) || exit 1
-BRANCHES="milestone/v0.0.2/lifecycle"
 RESULT_REL="tmp/test-results/v0.0.2-$MODE-$(date +%Y%m%d-%H%M%S).txt"
 RESULT="$ROOT/$RESULT_REL"
 MARKER="$ROOT/tmp/test-results/v0.0.2-before-restart.marker"
@@ -126,6 +124,7 @@ run() {
 }
 
 in_work() { make --no-print-directory -C "$WORK" "$@"; }
+in_root() { (cd "$ROOT" && "$@"); }
 
 has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
 has_re() { printf '%s\n' "$OUT" | grep -qiE -- "$1"; }
@@ -313,27 +312,10 @@ check_no_rcon_variable() { # check_no_rcon_variable CONTAINER
 # --- The temporary checkout --------------------------------------------------
 
 combine() {
-  local base branch tree merged rc
+  local base
   base=$(git -C "$ROOT" rev-parse HEAD) || return 1
   printf '  base: %s (%s)\n' "$(git -C "$ROOT" rev-parse --short HEAD)" \
     "$(git -C "$ROOT" branch --show-current)"
-  for branch in $BRANCHES; do
-    git -C "$ROOT" rev-parse -q --verify "refs/heads/$branch" >/dev/null || continue
-    git -C "$ROOT" merge-base --is-ancestor "refs/heads/$branch" "$base" && continue
-    printf '  combined with %s: %s\n' "$branch" "$(git -C "$ROOT" rev-parse --short "refs/heads/$branch")"
-    # Both branches append to the status note. A conflict under ai/ does not
-    # matter here; a conflict anywhere else does.
-    merged=$(git -C "$ROOT" merge-tree --write-tree --name-only --no-messages "$base" "refs/heads/$branch")
-    rc=$?
-    tree=$(printf '%s\n' "$merged" | head -n 1)
-    if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && printf '%s\n' "$merged" | sed 1d | grep -qv '^ai/'; }; then
-      printf '  conflict while combining %s\n' "$branch"
-      return 1
-    fi
-    base=$(GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@localhost \
-      GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@localhost \
-      git -C "$ROOT" commit-tree "$tree" -p "$base" -p "refs/heads/$branch" -m "throwaway test combination") || return 1
-  done
   [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
     printf '  note: uncommitted changes in this checkout are not tested\n'
   mkdir -p "$WORK" &&
@@ -838,6 +820,16 @@ release_checks() {
   step "Automated tests (make test)"
   run "make test" in_work test
   check "$RC" "make test" "make test (exit $RC)"
+
+  # Both make their own temporary copy of this checkout, with their own project
+  # name, throwaway .env, and data folder, and never read your .env. They create
+  # containers but never start a server. (In the copy above, the project name
+  # is changed, which test-compose-runtime.sh would rightly reject.)
+  step "Lifecycle and Compose tests (no server starts)"
+  run "scripts/test-compose-runtime.sh" in_root ./scripts/test-compose-runtime.sh
+  check "$RC" "scripts/test-compose-runtime.sh" "scripts/test-compose-runtime.sh (exit $RC)"
+  run "scripts/test-lifecycle.sh" in_root ./scripts/test-lifecycle.sh
+  check "$RC" "scripts/test-lifecycle.sh" "scripts/test-lifecycle.sh (exit $RC)"
 
   step "Pins and Compose configuration"
   run "make versions" in_work versions

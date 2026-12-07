@@ -524,9 +524,10 @@ on_interrupt() {
 }
 
 # Waits until CID is healthy. Returns 0 healthy, 2 it stopped or restarted,
-# 3 timed out.
-wait_healthy() {
-  local cid=$1 timeout=$2 start now elapsed next=30
+# 3 timed out. BASE is the restart count when the wait began (0 for a container
+# this run started), so only a restart during this wait counts.
+wait_healthy() { # wait_healthy CID TIMEOUT [BASE]
+  local cid=$1 timeout=$2 base=${3:-0} start now elapsed next=30
   start=$(date +%s)
   while :; do
     container_status "$cid" || return 2
@@ -537,7 +538,7 @@ wait_healthy() {
       running | created) ;;
       *) return 2 ;;
     esac
-    [ "$ST_RESTARTS" = 0 ] || return 2
+    [ "$ST_RESTARTS" -le "$base" ] 2>/dev/null || return 2
     now=$(date +%s)
     elapsed=$((now - start))
     [ "$elapsed" -lt "$timeout" ] || return 3
@@ -723,12 +724,12 @@ gate_and_start() {
 }
 
 # Waits for the started container and prints ready. Returns 0, 2, or 3 as
-# gate_and_start.
-wait_and_report() {
-  local mode=$1 rc since
+# gate_and_start. BASE as in wait_healthy.
+wait_and_report() { # wait_and_report MODE [BASE]
+  local mode=$1 base=${2:-0} rc since
   section "Startup"
   info "Waiting until the server is healthy (up to ${SRV_TIMEOUT}s; a first run takes longer)"
-  wait_healthy "$SRV_CID" "$SRV_TIMEOUT"
+  wait_healthy "$SRV_CID" "$SRV_TIMEOUT" "$base"
   rc=$?
   if [ "$rc" -eq 2 ]; then
     fail "The server stopped during startup (state: $ST_STATUS, exit code $ST_EXIT, restarts $ST_RESTARTS)"
@@ -802,7 +803,9 @@ cmd_up() {
             "$RUN_JAVA" "$RUN_MINECRAFT" "$RUN_PAPER_FULL" "$SRV_BIND" "$SRV_PORT" "$ST_NAME"
           return 0
         fi
-        wait_and_report up
+        # Docker may have restarted it before (after a crash); only a restart
+        # during this wait means it is failing to start.
+        wait_and_report up "$ST_RESTARTS"
         [ $? -eq 0 ] || return 1
         return 0
         ;;

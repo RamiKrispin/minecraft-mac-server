@@ -369,6 +369,26 @@ reset_compose
 ) && pass "A folder under an unmounted drive is detected (not created)" ||
   fail "A folder under an unmounted drive is detected (not created)"
 
+# wait_healthy counts only restarts during the wait: a running server that
+# Docker restarted once before is not treated as failing (stand-in status).
+(
+  # shellcheck source=server.sh
+  . "$WORK/scripts/server.sh"
+  sleep() { :; }
+  container_status() { ST_STATUS=running ST_HEALTH=$FAKE_HEALTH ST_RESTARTS=$FAKE_RESTARTS; }
+  r=""
+  FAKE_HEALTH=healthy FAKE_RESTARTS=1
+  wait_healthy cid 60 1 && r="${r}a"
+  FAKE_HEALTH=starting FAKE_RESTARTS=2
+  wait_healthy cid 60 1
+  [ $? -eq 2 ] && r="${r}b"
+  FAKE_HEALTH=starting FAKE_RESTARTS=1
+  wait_healthy cid 60
+  [ $? -eq 2 ] && r="${r}c"
+  [ "$r" = abc ]
+) && pass "wait_healthy counts only restarts that happen during the wait" ||
+  fail "wait_healthy counts only restarts that happen during the wait"
+
 say ""
 say "The real server"
 REAL_AFTER=$(real_containers)

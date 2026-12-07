@@ -2,7 +2,7 @@
 
 ## Routine commands
 
-Run every command from the repository root. Release 0.0.2 adds the first six; the backup and update commands arrive in later releases.
+Run every command from the repository root. Release 0.0.2 adds the six marked 0.0.2; the backup and update commands arrive in later releases.
 
 | Command | What it does | Since |
 |---|---|---|
