@@ -124,6 +124,7 @@ run() {
 }
 
 in_work() { make --no-print-directory -C "$WORK" "$@"; }
+in_root() { (cd "$ROOT" && "$@"); }
 
 has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
 has_re() { printf '%s\n' "$OUT" | grep -qiE -- "$1"; }
@@ -819,6 +820,16 @@ release_checks() {
   step "Automated tests (make test)"
   run "make test" in_work test
   check "$RC" "make test" "make test (exit $RC)"
+
+  # Both make their own temporary copy of this checkout, with their own project
+  # name, throwaway .env, and data folder, and never read your .env. They create
+  # containers but never start a server. (In the copy above, the project name
+  # is changed, which test-compose-runtime.sh would rightly reject.)
+  step "Lifecycle and Compose tests (no server starts)"
+  run "scripts/test-compose-runtime.sh" in_root ./scripts/test-compose-runtime.sh
+  check "$RC" "scripts/test-compose-runtime.sh" "scripts/test-compose-runtime.sh (exit $RC)"
+  run "scripts/test-lifecycle.sh" in_root ./scripts/test-lifecycle.sh
+  check "$RC" "scripts/test-lifecycle.sh" "scripts/test-lifecycle.sh (exit $RC)"
 
   step "Pins and Compose configuration"
   run "make versions" in_work versions
