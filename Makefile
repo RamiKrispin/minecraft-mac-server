@@ -1,11 +1,14 @@
-# Thin wrappers. No target starts containers or changes the Mac.
+# Thin wrappers. Only up and data-init start the server, through the start gate
+# in scripts/server.sh.
 # Only "profile" writes repository files (config/site-profile.md and its backup).
+# Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
+# and only on a Mac whose profile role is host.
 # Run from the repository root. Compatible with GNU make 3.81 (macOS).
 
 .DEFAULT_GOAL := help
 
 # "config" and "versions" must be phony: config/ is also a directory.
-.PHONY: help preflight profile test config versions
+.PHONY: help preflight profile test config versions host-power up data-init stop logs inspect
 
 VERSIONS_FILE := config/versions.env
 
@@ -13,7 +16,14 @@ help:
 	@echo "Targets:"
 	@echo "  make preflight  Check whether this Mac is ready (scripts/preflight.sh)"
 	@echo "  make profile    Write the detected rows of config/site-profile.md"
-	@echo "  make test       Test preflight validation in temporary folders"
+	@echo "  make test       Test preflight and host-power in temporary folders (results in tmp/test-results/)"
+	@echo "  make host-power Set sleep never and restart after power failure on a host Mac (sudo)"
+	@echo "                  'make host-power DRY_RUN=1' shows the change and applies nothing"
+	@echo "  make data-init  First run only: create the data folder and a new world, then stop"
+	@echo "  make up         Start the server through the start gate, wait until it is ready"
+	@echo "  make stop       Stop the server cleanly and confirm the world save"
+	@echo "  make logs       Follow the server log"
+	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -42,6 +52,28 @@ config:
 	done
 	@docker compose config --quiet
 	@echo "Compose configuration is valid."
+
+# Refuses unless the Mac role in config/site-profile.md is host. DRY_RUN=1 shows
+# the change only. (A "--dry-run" after make would be read as make's own -n.)
+host-power:
+	@./scripts/host-power.sh $(if $(DRY_RUN),--dry-run)
+
+# Server lifecycle (scripts/server.sh). UP_TIMEOUT=<seconds> changes how long
+# up and data-init wait for the server to become healthy (default 600).
+up:
+	@./scripts/server.sh up
+
+data-init:
+	@./scripts/server.sh data-init
+
+stop:
+	@./scripts/server.sh stop
+
+logs:
+	@./scripts/server.sh logs
+
+inspect:
+	@./scripts/server.sh inspect
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }

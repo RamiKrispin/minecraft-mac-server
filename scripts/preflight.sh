@@ -7,6 +7,8 @@
 #
 # This script changes nothing on the Mac in either mode. No sudo, no settings
 # writes, no apps started or opened, no images pulled, no containers run.
+# (scripts/host-power.sh is the only script that changes a Mac setting. It
+# sources this file for its detection functions and never runs main.)
 # The default run is READ-ONLY: its only writes are short-lived temporary
 # files, removed before it exits. Only --write-profile writes repository files:
 # config/site-profile.md, and a copy of the previous one under
@@ -36,7 +38,8 @@ PF_ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pw
 
 # --- Release rules ----------------------------------------------------------
 
-PF_TARGET_RELEASE=0.0.1       # the release this checkout is validated for
+RELEASE_FILE_REL=VERSION      # the one tracked place that names this checkout's release
+PF_TARGET_RELEASE=""          # the release this checkout is validated for (from VERSION)
 PF_LAN_RELEASE=0.2.0          # before this, MC_BIND_ADDRESS must be loopback
 PF_EULA_RELEASE=0.0.2         # from this, MINECRAFT_EULA must be TRUE
 
@@ -46,12 +49,12 @@ PF_EULA_RELEASE=0.0.2         # from this, MINECRAFT_EULA must be TRUE
 #   1. heap + overhead <= installed RAM - 4 GiB (kept for macOS and apps)
 #   2. DOCKER_VM_MEMORY <= installed RAM - 4 GiB
 #   3. heap + overhead <= DOCKER_VM_MEMORY
-#   4. heap + overhead <= the memory the running Docker engine reports. The
-#      engine reports a little less than the Docker Desktop setting (8G shows
-#      as about 7.7 GiB), so 94% of heap + overhead is enough to pass.
+#   4. heap + overhead <= the memory the running Docker engine reports, with no
+#      tolerance. The engine reports a little less than the Docker Desktop
+#      setting (8G shows as about 7.7 GiB), and that is the memory the server
+#      really gets.
 PF_MACOS_RESERVE_MIB=4096
 PF_MIN_OVERHEAD_MIB=1024
-PF_ENGINE_TOLERANCE_PCT=94
 PF_ENGINE_MATCH_LOW_PCT=90    # engine below this share of DOCKER_VM_MEMORY: WARN
 PF_ENGINE_MATCH_HIGH_PCT=105  # engine above this share: WARN
 
@@ -59,9 +62,11 @@ PF_ENGINE_MATCH_HIGH_PCT=105  # engine above this share: WARN
 
 ENV_FILE_REL=.env
 ENV_EXAMPLE_REL=.env.example
+VERSIONS_REL=config/versions.env
 PROFILE_REL=config/site-profile.md
 PROFILE_TEMPLATE_REL=config/site-profile.example.md
 PROFILE_BACKUP_REL=runtime/profile-backups
+PROFILE_BACKUP_KEEP=10        # "make profile" keeps this many backups
 PROFILE_SECTION="## Detected by preflight"
 
 # --- Thresholds and system locations ----------------------------------------
@@ -523,20 +528,46 @@ check_firewall() {
   esac
 }
 
+# Power settings matter for a host Mac only: it must not sleep while hosting and
+# must come back after a power failure (ADR-006). On a development Mac, and
+# whenever the role is not known, a wrong setting is a warning.
 check_power() {
+  local host=0 fixed=0
+  [ "$PF_ROLE" = "host" ] && host=1
   case "$PF_AC_SLEEP_MIN" in
     unknown) warn "Sleep on AC power: unknown" ;;
     0) pass "Sleep on AC power: never" ;;
-    *) warn "Sleep on AC power: after $PF_AC_SLEEP_MIN min (a host Mac must stay awake while hosting)" ;;
+    *)
+      if [ "$host" -eq 1 ]; then
+        fail "Sleep on AC power: after $PF_AC_SLEEP_MIN min. A host Mac must never sleep while hosting."
+        fixed=1
+      else
+        warn "Sleep on AC power: after $PF_AC_SLEEP_MIN min (a host Mac must stay awake while hosting)"
+      fi
+      ;;
   esac
   case "$PF_AUTORESTART" in
     1) pass "Restart after power failure: on" ;;
-    0) warn "Restart after power failure: off (expected on for a host Mac, ADR-006)" ;;
+    0)
+      if [ "$host" -eq 1 ]; then
+        fail "Restart after power failure: off. A host Mac must restart by itself after an outage (ADR-006)."
+        fixed=1
+      else
+        warn "Restart after power failure: off (expected on for a host Mac, ADR-006)"
+      fi
+      ;;
     not-reported)
-      warn "Restart after power failure: not reported by pmset on this Mac (ADR-006)"
+      if [ "$host" -eq 1 ]; then
+        fail "Restart after power failure: not reported by pmset on this Mac (ADR-006)"
+        note "A host Mac must report it as on. MacBooks do not report this setting, so a MacBook cannot be a host."
+        fixed=1
+      else
+        warn "Restart after power failure: not reported by pmset on this Mac (ADR-006)"
+      fi
       ;;
     *) warn "Restart after power failure: unknown" ;;
   esac
+  [ "$fixed" -eq 0 ] || note "Run 'make host-power' to set them ('make host-power DRY_RUN=1' shows the change first)."
 }
 
 check_tailscale() {
@@ -606,6 +637,10 @@ git_ignored() {
 # --- 4.3 Settings (.env) ----------------------------------------------------
 
 PF_ENV_KEYS=""       # lines of "KEY required-from-release" or "KEY optional"
+# Settings no release reads any more. Preflight never requires them, even while
+# .env.example still lists them, and warns when .env still holds a value
+# (decision 1: the image generates the RCON password at every start).
+PF_RETIRED_KEYS="RCON_PASSWORD"
 PF_ENV_VALUE=""
 PF_ENV_COUNT=0
 
@@ -709,9 +744,10 @@ max_heap_mib() {
   printf '%s' "$a"
 }
 
+# Before the LAN release, only 127.0.0.1 passes: macOS answers on no other
+# 127.x.x.x address, so another one would give a server nobody can reach.
 check_bind_address() {
   local value=$1 octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-  local loopback_re="^127\\.$octet\\.$octet\\.$octet\$"
   case "$value" in
     0.0.0.0 | :: | "[::]" | "*")
       fail "MC_BIND_ADDRESS is a wildcard address, which listens on every interface"
@@ -719,14 +755,15 @@ check_bind_address() {
       return
       ;;
   esac
-  if [ "$value" = "::1" ] || matches "$value" "$loopback_re"; then
+  if [ "$value" = "127.0.0.1" ]; then
     pass "MC_BIND_ADDRESS: loopback ($value)"
   elif version_ge "$PF_TARGET_RELEASE" "$PF_LAN_RELEASE" &&
+    ! matches "$value" '^127\.' &&
     matches "$value" "^[1-9][0-9]{0,2}(\\.$octet){3}\$"; then
     warn "MC_BIND_ADDRESS: not loopback; preflight does not yet verify this address"
   else
-    fail "MC_BIND_ADDRESS is not a loopback address; release $PF_TARGET_RELEASE allows loopback only"
-    note "Set MC_BIND_ADDRESS=127.0.0.1 in .env. Home network access arrives in $PF_LAN_RELEASE."
+    fail "MC_BIND_ADDRESS is not 127.0.0.1; release $PF_TARGET_RELEASE allows only 127.0.0.1"
+    note "Set MC_BIND_ADDRESS=127.0.0.1 in .env. macOS answers on no other loopback address. Home network access arrives in $PF_LAN_RELEASE."
   fi
 }
 
@@ -891,9 +928,9 @@ check_memory() {
     return
   fi
   if [ -n "$need" ]; then
-    if [ $((engine * 100)) -lt $((need * PF_ENGINE_TOLERANCE_PCT)) ]; then
+    if [ "$engine" -lt "$need" ]; then
       fail "MC_HEAP_SIZE=$1 does not fit in the running Docker engine: heap plus overhead is $(gib "$need"), the engine has $(gib "$engine")"
-      note "Lower MC_HEAP_SIZE, or raise the memory in Docker Desktop: Settings > Resources."
+      note "Lower MC_HEAP_SIZE (at most $(max_heap_mib "$engine")M), or raise the memory in Docker Desktop: Settings > Resources."
     else
       pass "Heap plus overhead fits the running Docker engine ($(gib "$engine"))"
     fi
@@ -907,9 +944,90 @@ check_memory() {
   fi
 }
 
+# file_mode FILE: prints the permission bits in octal, such as 600.
+file_mode() {
+  stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null
+}
+
+# .env holds machine settings and must be readable by its owner only.
+check_env_mode() {
+  local mode
+  mode=$(file_mode "$PF_ROOT/$ENV_FILE_REL") && is_uint "$mode" || {
+    warn "Settings: the permissions of .env could not be read"
+    return
+  }
+  if [ $((8#$mode & 8#077)) -ne 0 ]; then
+    fail "Settings: .env can be read by other users (mode $mode)"
+    note "Run 'chmod 600 .env'."
+  else
+    pass "Settings: .env is readable by its owner only (mode $mode)"
+  fi
+}
+
+# Warns about a retired setting that .env still holds. Never prints the value.
+check_retired_keys() {
+  local key
+  for key in $PF_RETIRED_KEYS; do
+    env_get "$key"
+    if [ "$PF_ENV_COUNT" -gt 0 ] && [ -n "${PF_ENV_VALUE//[[:space:]]/}" ]; then
+      warn "$key is still set in .env, but nothing uses it any more"
+      case "$key" in
+        RCON_PASSWORD)
+          note "The server image generates a new RCON password at every start. Delete the line from .env."
+          ;;
+        *) note "Delete the line from .env." ;;
+      esac
+    fi
+  done
+  PF_ENV_VALUE=""
+}
+
+# A version pin set in the shell or in .env would override config/versions.env
+# and run versions that were not tested together. Same rule as "make config".
+# Prints no value.
+check_pins() {
+  local file="$PF_ROOT/$VERSIONS_REL" keys key found=0 bad=0
+  if [ ! -r "$file" ]; then
+    fail "Version pins: $VERSIONS_REL is missing or unreadable"
+    note "Restore it from Git."
+    return
+  fi
+  keys=$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' "$file")
+  for key in $keys; do
+    found=$((found + 1))
+    if printenv "$key" >/dev/null 2>&1; then
+      bad=1
+      fail "Version pin $key is set in your shell and would override $VERSIONS_REL"
+      note "Run 'unset $key'."
+    fi
+    if [ -r "$PF_ROOT/$ENV_FILE_REL" ] &&
+      grep -Eq "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:]" "$PF_ROOT/$ENV_FILE_REL"; then
+      bad=1
+      fail "Version pin $key is set in .env and would override $VERSIONS_REL"
+      note "Delete the $key line from .env. Pins change only in $VERSIONS_REL."
+    fi
+  done
+  if [ "$found" -eq 0 ]; then
+    fail "Version pins: $VERSIONS_REL holds no pins"
+  elif [ "$bad" -eq 0 ]; then
+    pass "Version pins: $found pins from $VERSIONS_REL, none overridden in the shell or .env"
+  fi
+}
+
+# Reads the release this checkout is validated for. Returns 1 when it cannot.
+read_target_release() {
+  local line=""
+  PF_TARGET_RELEASE=""
+  [ -r "$PF_ROOT/$RELEASE_FILE_REL" ] || return 1
+  IFS= read -r line <"$PF_ROOT/$RELEASE_FILE_REL" || [ -n "$line" ]
+  line=${line%$'\r'}
+  matches "$line" '^[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+  PF_TARGET_RELEASE=$line
+}
+
 check_env() {
   local key mark required=0 present=0 bad=0 shell_value
-  local bind="" data="" heap="" vm="" eula="" rcon=0
+  local bind="" data="" heap="" vm="" eula=""
   if [ ! -r "$PF_ROOT/$ENV_EXAMPLE_REL" ] || ! env_read_annotations; then
     fail "Settings: .env.example is missing, unreadable, or a setting lacks its @required/@optional line"
     note "Restore .env.example from Git."
@@ -926,12 +1044,15 @@ check_env() {
   fi
   git_ignored "$ENV_FILE_REL"
   if [ $? -eq 1 ]; then
-    fail "Settings: .env is tracked or not ignored by Git. It holds secrets: fix .gitignore."
+    fail "Settings: .env is tracked or not ignored by Git. It holds machine settings: fix .gitignore."
   fi
+  check_env_mode
   check_env_lines
+  check_retired_keys
 
   while read -r key mark; do
     [ -n "$key" ] || continue
+    case " $PF_RETIRED_KEYS " in *" $key "*) continue ;; esac
     env_get "$key"
     if [ "$PF_ENV_COUNT" -gt 1 ]; then
       warn "$key appears $PF_ENV_COUNT times in .env; the last one is used"
@@ -951,11 +1072,7 @@ check_env() {
         else
           fail "Required setting $key is empty in .env (required from $mark)"
         fi
-        if [ "$key" = "RCON_PASSWORD" ]; then
-          note "Generate one with 'openssl rand -base64 24' and paste it after RCON_PASSWORD= in .env."
-        else
-          note "Set $key=<value> in .env. .env.example explains the value."
-        fi
+        note "Set $key=<value> in .env. .env.example explains the value."
         continue
       fi
       present=$((present + 1))
@@ -972,7 +1089,6 @@ check_env() {
       MC_HEAP_SIZE) heap=$PF_ENV_VALUE ;;
       DOCKER_VM_MEMORY) vm=$PF_ENV_VALUE ;;
       MINECRAFT_EULA) eula=$PF_ENV_VALUE ;;
-      RCON_PASSWORD) rcon=1 ;;
     esac
   done <<EOF
 $PF_ENV_KEYS
@@ -982,7 +1098,6 @@ EOF
   if [ "$present" -eq "$required" ] && [ "$bad" -eq 0 ]; then
     pass "Required settings for release $PF_TARGET_RELEASE: all $required present"
   fi
-  [ "$rcon" -eq 0 ] || pass "RCON_PASSWORD: set (not shown)"
   [ -z "$bind" ] || check_bind_address "$bind"
   [ -z "$data" ] || check_data_dir "$data"
   check_memory "$heap" "$vm"
@@ -1267,6 +1382,32 @@ EOF
 # Decision 2 (2026-12-05, option C): reached only through --write-profile.
 # Nothing in the default run calls anything in this section.
 
+# Deletes all but the newest PROFILE_BACKUP_KEEP backups. Only regular files
+# named exactly site-profile-YYYYMMDD-HHMMSS-PID.md are ever removed: the name
+# starts with the time, so sorting by name sorts by age. Sets PF_PRUNED.
+PF_PRUNED=0
+profile_prune_backups() {
+  local dir="$PF_ROOT/$PROFILE_BACKUP_REL" name="" total=0 drop=0 path
+  local backup_re='^site-profile-[0-9]{8}-[0-9]{6}-[0-9]+\.md$'
+  PF_PRUNED=0
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  for path in "$dir"/site-profile-*.md; do
+    name=${path##*/}
+    [[ "$name" =~ $backup_re ]] && [ -f "$path" ] && [ ! -L "$path" ] || continue
+    total=$((total + 1))
+  done
+  drop=$((total - PROFILE_BACKUP_KEEP))
+  [ "$drop" -gt 0 ] || return 0
+  for path in "$dir"/site-profile-*.md; do
+    [ "$drop" -gt 0 ] || break
+    name=${path##*/}
+    [[ "$name" =~ $backup_re ]] && [ -f "$path" ] && [ ! -L "$path" ] || continue
+    rm -f -- "$path" 2>/dev/null || continue
+    drop=$((drop - 1))
+    PF_PRUNED=$((PF_PRUNED + 1))
+  done
+}
+
 profile_write_error() {
   printf '  FAIL  Profile not written: %s\n' "$1"
   return 1
@@ -1339,6 +1480,9 @@ profile_write() {
   if [ "$exists" -eq 1 ]; then
     printf '  PASS  Profile updated: %d detected row(s) written to %s\n' "$changed" "$PROFILE_REL"
     note "Previous copy: $backup"
+    profile_prune_backups
+    [ "$PF_PRUNED" -eq 0 ] ||
+      note "Removed $PF_PRUNED older backup(s); the newest $PROFILE_BACKUP_KEEP are kept."
   else
     printf '  PASS  Profile created from the template: %s\n' "$PROFILE_REL"
   fi
@@ -1423,6 +1567,14 @@ main() {
     return
   fi
 
+  if ! read_target_release; then
+    printf 'Minecraft host preflight (read-only: nothing is changed)\n'
+    section "Release"
+    fail "The release could not be read: $RELEASE_FILE_REL is missing or is not a version such as 0.0.2"
+    note "Restore $RELEASE_FILE_REL from Git."
+    finish
+    return
+  fi
   printf 'Minecraft host preflight, release %s (read-only: nothing is changed)\n' "$PF_TARGET_RELEASE"
 
   section "Hardware and macOS"
@@ -1446,6 +1598,9 @@ main() {
   check_firewall
   check_power
   check_tailscale
+
+  section "Version pins"
+  check_pins
 
   section "Settings (.env)"
   check_env
