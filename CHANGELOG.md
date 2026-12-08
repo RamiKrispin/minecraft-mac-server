@@ -2,7 +2,7 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
-## 0.0.2 - 2026-12-06
+## 0.0.2 - 2026-12-08
 
 First server boot: start Paper with a disposable world on the Mac's loopback address, stop it cleanly, and see when it is ready. Host power settings and recovery after a power outage.
 
