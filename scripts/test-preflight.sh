@@ -1,13 +1,15 @@
 #!/bin/bash
-# Tests for preflight (.env, pins, power, profile) and for host-power.
+# Tests for preflight (.env, backup folder, pins, power, profile) and for
+# host-power, plus shellcheck on the scripts when it is installed.
 #
 # Everything runs in a temporary copy of the repository files, with the Mac
 # detection functions replaced by fixed values. The operator's .env, profile,
 # and data are never read or written, and Docker is never called. host-power
 # runs against stand-in "sudo" and "pmset" commands, so no real Mac setting is
-# read or changed and the real sudo never runs.
+# read or changed and the real sudo never runs. The drive checks attach small
+# disk images inside the temporary folder (never under /Volumes) and detach them.
 #
-# Each case prints PASS or FAIL, followed by a summary. The output is also
+# Each case prints PASS, FAIL, or SKIP, followed by a summary. The output is also
 # saved to tmp/test-results/preflight-<time>.txt (ignored by Git). Exit code 0
 # only if every case passed.
 # Must run on the stock macOS /bin/bash 3.2. Needs git and an Apple Silicon Mac.
@@ -32,7 +34,21 @@ if [ -z "${PREFLIGHT_TEST_INNER:-}" ]; then
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/preflight-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+T=$(CDPATH='' cd "$T" && pwd -P) || exit 1
+MOUNTS="$T/volumes"                # stands in for /Volumes
+cleanup() {
+  local m
+  for m in "$MOUNTS"/*; do
+    [ -d "$m" ] && is_mounted "$m" && hdiutil detach "$m" -force >/dev/null 2>&1
+  done
+  # Never delete through a drive that is still attached.
+  for m in "$MOUNTS"/*; do
+    [ -d "$m" ] && is_mounted "$m" && { echo "warning: a test disk image is still attached" >&2; return; }
+  done
+  rm -rf "$T"
+}
+is_mounted() { [ "$(stat -f %d "$1")" != "$(stat -f %d "$MOUNTS")" ]; }
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 REPO="$T/repo"
@@ -42,6 +58,7 @@ PASSED=0          # assertions
 FAILED=0
 CASES_PASSED=0
 CASES_FAILED=0
+CASES_SKIPPED=0
 CASE_LAST=""
 CASE_BAD=0
 NAME=""
@@ -65,18 +82,39 @@ detect_firewall() { PF_FIREWALL=enabled; }
 detect_power() { PF_AC_SLEEP_MIN=${STUB_SLEEP:-0}; PF_AUTORESTART=${STUB_AUTORESTART:-1}; }
 detect_tailscale() { PF_TAILSCALE=installed; }
 EOF
+# The copy's destination library, with test hooks added at the end. The
+# temporary folders share one volume, so "stat -f %d" reports the backup folder
+# as another one unless STUB_REAL_VOLUMES=1.
+cat >"$T/dest-hooks.sh" <<'EOF'
+BDEST_VOLUMES_ROOT=$TEST_MOUNTS
+if [ -z "${STUB_REAL_VOLUMES:-}" ]; then
+  stat() {
+    case "$*" in
+      "-L -f %d "*/backups*) echo 2 ;;
+      "-L -f %d "*) echo 1 ;;
+      *) command stat "$@" ;;
+    esac
+  }
+fi
+if [ -n "${STUB_BACKUP_FREE_KIB:-}" ]; then
+  bdest_free_kb() { printf '%s' "$STUB_BACKUP_FREE_KIB"; }
+fi
+EOF
 
 # A fresh repository copy with a valid .env and no profile.
 reset_repo() {
   rm -rf "$REPO"
-  mkdir -p "$REPO/scripts" "$REPO/config" "$T/home" "$T/tmp"
+  rm -rf "$T/backups"
+  mkdir -p "$REPO/scripts/lib" "$REPO/config" "$T/home" "$T/tmp" "$T/backups" "$MOUNTS"
   cp "$SOURCE_ROOT/scripts/preflight.sh" "$SOURCE_ROOT/scripts/host-power.sh" "$REPO/scripts/"
+  cat "$SOURCE_ROOT/scripts/lib/backup-dest.sh" "$T/dest-hooks.sh" >"$REPO/scripts/lib/backup-dest.sh"
   cp "$SOURCE_ROOT/.env.example" "$SOURCE_ROOT/.gitignore" "$SOURCE_ROOT/VERSION" "$REPO/"
   cp "$SOURCE_ROOT/config/site-profile.example.md" "$SOURCE_ROOT/config/versions.env" "$REPO/config/"
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$REPO" init -q || exit 1
   cp "$REPO/.env.example" "$REPO/.env"
   chmod 600 "$REPO/.env"
   set_env MINECRAFT_EULA TRUE
+  set_env MC_BACKUP_DIR "$T/backups"
 }
 
 # set_release X.Y.Z: the release this copy is validated for.
@@ -120,7 +158,7 @@ preflight() {
     shift
   done
   [ $# -eq 0 ] || shift
-  OUT=$(env -i PATH="$PATH" HOME="$T/home" TMPDIR="$T/tmp" \
+  OUT=$(env -i PATH="$PATH" HOME="$T/home" TMPDIR="$T/tmp" TEST_MOUNTS="$MOUNTS" \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     /bin/bash -c '. "$1/vars"; . "$0/scripts/preflight.sh"; . "$1/stubs.sh"; shift; main "$@"' \
     "$REPO" "$T" "$@" 2>&1)
@@ -159,6 +197,14 @@ bad() {
   printf '%s\n' "$OUT" | sed 's/^/    | /'
 }
 
+# skip NAME REASON
+skip() {
+  flush_case
+  CASE_LAST=""
+  CASES_SKIPPED=$((CASES_SKIPPED + 1))
+  printf '  SKIP  %s\n    %s\n' "$1" "$2"
+}
+
 # expect EXIT-CODE [TEXT]
 expect() {
   if [ "$RC" -ne "$1" ]; then
@@ -195,8 +241,8 @@ ready() {
 NAME="valid setup"
 ready
 preflight
-expect 0 "Required settings for release 0.0.2: all 5 present"
-expect 0 "Minecraft host preflight, release 0.0.2"
+expect 0 "Required settings for release 0.0.3: all 6 present"
+expect 0 "Minecraft host preflight, release 0.0.3"
 
 NAME="missing .env"
 ready
@@ -240,7 +286,6 @@ env_case "127.0.0.1 is accepted" 0 "loopback (127.0.0.1)" MC_BIND_ADDRESS 127.0.
 NAME="LAN address warns from 0.2.0"
 ready
 set_release 0.2.0
-set_env MC_BACKUP_DIR "$T/backups"
 set_env MC_BIND_ADDRESS 192.0.2.10
 preflight
 expect 0 "WARN  MC_BIND_ADDRESS: not loopback"
@@ -271,7 +316,203 @@ preflight
 expect 1 "not in a folder under ./runtime/"
 rm "$T/home/link"
 
-env_case "EULA FALSE fails in 0.0.2" 1 "MINECRAFT_EULA is FALSE" MINECRAFT_EULA FALSE
+# --- Backup folder (MC_BACKUP_DIR, required from 0.0.3) -----------------------
+
+NAME="backup folder: required from 0.0.3"
+ready
+set_env MC_BACKUP_DIR ""
+preflight
+expect 1 "Required setting MC_BACKUP_DIR is empty in .env (required from 0.0.3)"
+
+NAME="backup folder: not required in 0.0.2"
+set_release 0.0.2
+preflight
+expect 0 "Required settings for release 0.0.2: all 5 present"
+
+NAME="backup folder: a good folder passes and nothing is left in it"
+ready
+preflight
+expect 0 "PASS  MC_BACKUP_DIR exists and can be written to"
+expect 0 "PASS  Backups go to a different disk volume than the world"
+expect 0 "no backup or world to compare with yet"
+check [ -z "$(ls -A "$T/backups")" ]
+
+NAME="backup folder: ./runtime/backups works on a development Mac, with a warning"
+ready
+set_env MC_BACKUP_DIR ./runtime/backups
+mkdir -p "$REPO/runtime/backups"
+preflight STUB_REAL_VOLUMES=1
+expect 0 "WARN  Backups are on the same disk as the world"
+
+NAME="backup folder: the same volume fails on a host Mac"
+replace_row "Mac role" host
+preflight STUB_REAL_VOLUMES=1
+expect 1 "FAIL  Backups are on the same disk as the world"
+
+NAME="backup folder: a missing ./runtime/backups fails and is not created"
+ready
+set_env MC_BACKUP_DIR ./runtime/backups
+preflight
+expect 1 "FAIL  The MC_BACKUP_DIR folder does not exist"
+expect 1 "mkdir -p ./runtime/backups"
+check [ ! -e "$REPO/runtime/backups" ]
+
+env_case "backup folder: a missing folder fails" 1 "The MC_BACKUP_DIR folder does not exist" MC_BACKUP_DIR "$T/home/none"
+env_case "backup folder: without ./" 1 "MC_BACKUP_DIR must start with" MC_BACKUP_DIR runtime/backups
+env_case "backup folder: with .." 1 "MC_BACKUP_DIR must not contain '..'" MC_BACKUP_DIR ./runtime/../backups
+NAME="backup folder: in the repository outside runtime"
+ready
+mkdir "$REPO/backups"
+set_env MC_BACKUP_DIR ./backups
+preflight
+expect 1 "MC_BACKUP_DIR is inside the repository but not"
+NAME="backup folder: contains the data folder"
+ready
+mkdir -p "$REPO/runtime/data"
+set_env MC_BACKUP_DIR ./runtime
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR contains the data folder"
+
+NAME="backup folder: a file in its place fails"
+ready
+rm -rf "$T/backups"
+: >"$T/backups"
+preflight
+expect 1 "MC_BACKUP_DIR is a file, not a folder"
+rm -f "$T/backups"
+
+NAME="backup folder: inside the data folder fails"
+ready
+mkdir -p "$REPO/runtime/data/backups"
+set_env MC_BACKUP_DIR ./runtime/data/backups
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR is inside the data folder"
+
+NAME="backup folder: the data folder itself, through a link, fails"
+ln -s "$REPO/runtime/data" "$T/home/data-link"
+set_env MC_BACKUP_DIR "$T/home/data-link"
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR is inside the data folder"
+rm "$T/home/data-link"
+
+NAME="backup folder: read-only fails"
+ready
+chmod 500 "$T/backups"
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR cannot be written to"
+chmod 700 "$T/backups"
+
+NAME="backup folder: a bad data folder is reported once"
+ready
+set_env MC_DATA_DIR runtime/data
+preflight
+expect 1 "1 failed"
+
+NAME="backup folder: not ignored by Git fails"
+ready
+grep -Ev '^(runtime|backups)/$' "$REPO/.gitignore" >"$T/gi" && cp "$T/gi" "$REPO/.gitignore"
+mkdir -p "$REPO/runtime/backups"
+set_env MC_DATA_DIR "$T/home/world data"
+set_env MC_BACKUP_DIR ./runtime/backups
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR is inside the repository and Git would not ignore it"
+
+NAME="backup folder: the shared checks are missing"
+ready
+rm "$REPO/scripts/lib/backup-dest.sh"
+preflight
+expect 1 "FAIL  MC_BACKUP_DIR: not checked"
+
+# Free space: 3 times the last backup, or 3 times the world before the first.
+NAME="backup folder: too little space for 3 times the world"
+ready
+mkdir -p "$REPO/runtime/data/world"
+dd if=/dev/zero of="$REPO/runtime/data/world/level.dat" bs=1024 count=1024 2>/dev/null
+preflight STUB_BACKUP_FREE_KIB=3000
+expect 1 "3 times the world"
+NAME="backup folder: enough space for 3 times the world"
+preflight STUB_BACKUP_FREE_KIB=4000
+expect 0 "3 times the world"
+
+NAME="backup folder: the last backup decides, not older ones or other files"
+dd if=/dev/zero of="$T/backups/mcms-20260101-000000-scheduled.tar.gz" bs=1024 count=5000 2>/dev/null
+dd if=/dev/zero of="$T/backups/mcms-20260102-000000-scheduled.tar.gz" bs=1024 count=100 2>/dev/null
+dd if=/dev/zero of="$T/backups/mcms-20260103-000000-scheduled.tar.gz.partial" bs=1024 count=5000 2>/dev/null
+dd if=/dev/zero of="$T/backups/mcms-notes.tar.gz" bs=1024 count=5000 2>/dev/null
+ln -s "$T/backups/mcms-notes.tar.gz" "$T/backups/mcms-20260104-000000-scheduled.tar.gz"
+preflight STUB_BACKUP_FREE_KIB=300
+expect 0 "300 KiB needed, 3 times the last backup"
+preflight STUB_BACKUP_FREE_KIB=299
+expect 1 "299 KiB, but 300 KiB is needed (3 times the last backup)"
+
+# A full drive is reported as unwritable or as too little space, depending on
+# whether the last few bytes still fit.
+matches_full() { printf '%s\n' "$OUT" | grep -qE 'FAIL  (MC_BACKUP_DIR cannot be written to|Backup free space: )'; }
+
+# Real drives: small disk images attached under $MOUNTS.
+# drive NAME SIZE [ATTACH-OPTION...]: creates and attaches an image.
+drive() {
+  local name=$1 size=$2
+  shift 2
+  [ -e "$T/$name.dmg" ] ||
+    hdiutil create -size "$size" -fs HFS+ -volname "$name" "$T/$name.dmg" >/dev/null 2>&1 || return 1
+  mkdir -p "$MOUNTS/$name"
+  hdiutil attach "$T/$name.dmg" -nobrowse -noautoopen -owners off -mountpoint "$MOUNTS/$name" "$@" >/dev/null 2>&1
+}
+undrive() { hdiutil detach "$MOUNTS/$1" >/dev/null 2>&1 || hdiutil detach "$MOUNTS/$1" -force >/dev/null 2>&1; }
+
+NAME="drive: never connected fails"
+ready
+set_env MC_BACKUP_DIR "$MOUNTS/NoDrive/backups"
+preflight STUB_REAL_VOLUMES=1
+expect 1 "FAIL  The drive or share for MC_BACKUP_DIR is not connected"
+
+NAME="drive: an empty folder left behind by macOS fails, and nothing is written"
+mkdir -p "$MOUNTS/Leftover/backups"
+set_env MC_BACKUP_DIR "$MOUNTS/Leftover/backups"
+preflight STUB_REAL_VOLUMES=1
+expect 1 "FAIL  The drive or share for MC_BACKUP_DIR is not connected"
+check [ -z "$(ls -A "$MOUNTS/Leftover/backups")" ]
+set_env MC_BACKUP_DIR "$MOUNTS/Leftover"
+preflight STUB_REAL_VOLUMES=1
+expect 1 "FAIL  The drive or share for MC_BACKUP_DIR is not connected"
+
+if ! drive BackupDrive 20m; then
+  skip "drive: connected, read-only, full, and unplugged" "A test disk image could not be created or attached (hdiutil)."
+else
+  NAME="drive: a connected drive passes on a host Mac"
+  mkdir "$MOUNTS/BackupDrive/backups"
+  set_env MC_BACKUP_DIR "$MOUNTS/BackupDrive/backups"
+  replace_row "Mac role" host
+  preflight STUB_REAL_VOLUMES=1
+  expect 0 "PASS  Backups go to a different disk volume than the world"
+
+  NAME="drive: a full drive fails"
+  dd if=/dev/zero of="$MOUNTS/BackupDrive/filler" bs=1048576 count=30 2>/dev/null
+  dd if=/dev/zero of="$MOUNTS/BackupDrive/filler2" bs=4096 count=1000 2>/dev/null
+  mkdir -p "$REPO/runtime/data/world"
+  dd if=/dev/zero of="$REPO/runtime/data/world/level.dat" bs=1024 count=1024 2>/dev/null
+  preflight STUB_REAL_VOLUMES=1
+  expect 1 "FAIL  "
+  check matches_full
+  rm -f "$MOUNTS/BackupDrive/filler" "$MOUNTS/BackupDrive/filler2"
+  undrive BackupDrive
+
+  NAME="drive: unplugged fails"
+  preflight STUB_REAL_VOLUMES=1
+  expect 1 "FAIL  The drive or share for MC_BACKUP_DIR is not connected"
+
+  NAME="drive: read-only fails"
+  if drive BackupDrive 20m -readonly; then
+    preflight STUB_REAL_VOLUMES=1
+    expect 1 "FAIL  MC_BACKUP_DIR cannot be written to"
+    undrive BackupDrive
+  else
+    bad "the disk image could not be attached read-only"
+  fi
+fi
+
+env_case "EULA FALSE fails from 0.0.2" 1 "MINECRAFT_EULA is FALSE" MINECRAFT_EULA FALSE
 
 NAME="EULA FALSE in 0.0.1"
 ready
@@ -480,7 +721,7 @@ ready
 drop_env_key RCON_PASSWORD
 check [ -z "$(grep -l "^RCON_PASSWORD=" "$REPO/.env.example" "$REPO/.env")" ]
 preflight
-expect 0 "all 5 present"
+expect 0 "all 6 present"
 lacks "RCON"
 
 NAME="an RCON password in the shell is not a conflict"
@@ -716,9 +957,20 @@ OUT=$(cd "$SOURCE_ROOT" && make -n host-power 2>&1)
 RC=$?
 lacks "--dry-run"
 
+# --- Script lint ---------------------------------------------------------------
+
+if command -v shellcheck >/dev/null 2>&1; then
+  NAME="shellcheck: no errors in scripts/"
+  OUT=$(cd "$SOURCE_ROOT" && find scripts -name '*.sh' -exec shellcheck -x -S error {} + 2>&1)
+  RC=$?
+  expect 0
+else
+  skip "shellcheck" "Not installed. To add this check: brew install shellcheck"
+fi
+
 flush_case
-printf '\nSummary: %d cases passed, %d failed (%d checks, %d failed)\n' \
-  "$CASES_PASSED" "$CASES_FAILED" "$((PASSED + FAILED))" "$FAILED"
+printf '\nSummary: %d cases passed, %d failed, %d skipped (%d checks, %d failed)\n' \
+  "$CASES_PASSED" "$CASES_FAILED" "$CASES_SKIPPED" "$((PASSED + FAILED))" "$FAILED"
 if [ "$FAILED" -eq 0 ] && [ "$CASES_FAILED" -eq 0 ]; then
   printf 'Result: PASS\n'
 else
