@@ -57,11 +57,30 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 
 ## Where the RCON password lives
 
-The pinned image always writes the generated password to `/data/.rcon-cli.env`, `/data/.rcon-cli.yaml`, and the `rcon.password` line of `/data/server.properties`, which are inside the world data folder on the Mac. They are readable by anyone who can read that folder. Release 0.0.3 backups must leave them out or scrub them, and a copy of the data folder must not be shared as is. The password changes at every start, so a leaked old value stops working after a restart.
+The pinned image always writes the generated password to `/data/.rcon-cli.env`, `/data/.rcon-cli.yaml`, and the `rcon.password` line of `/data/server.properties`, which are inside the world data folder on the Mac. They are readable by anyone who can read that folder. The password changes at every start, so a leaked old value stops working after a restart.
+
+Never share a raw copy of the data folder, including a `.before-restore-<time>` folder that `make restore` left behind. To hand the world to someone or to another Mac, use a backup made by `make backup`.
+
+## What backups leave out
+
+`make backup` (from 0.0.3) builds the archive from a copy and never changes the live files. It leaves these out:
+
+| Left out | Why |
+|---|---|
+| `.rcon-cli.env`, `.rcon-cli.yaml`, and the value of `rcon.password` in `server.properties` | They hold the RCON password. The server generates a new one at its next start |
+| The Floodgate key (`key.pem` and Floodgate `key.*` files) | Anyone who has it may be able to bypass identity checks. Keep it separately; see [Floodgate key](#floodgate-key) |
+| `.env` | It holds settings for one Mac |
+| `eula.txt` | Each operator accepts the EULA on their own Mac |
+| The Paper jar, `libraries/`, `versions/`, `cache/` | The image downloads them again for the pinned versions |
+| Older logs | Only `latest.log` is kept, to help diagnose a restore |
+
+A backup is still private. It holds player names and IDs, the ban lists, and a log with connection addresses. Plugin folders are copied with their configuration, so a token or password you put in a plugin's settings is in the backup too. Backups are not encrypted: use an encrypted drive, restrict who can open the NAS folder, and never commit a backup to Git.
+
+The checksum shows that a file was not damaged. It does not prove who made it, so restore only backups that you made yourself.
 
 ## Floodgate key
 
-Floodgate documentation explicitly warns not to distribute its key because possession can enable identity bypass behavior within the configured architecture. Store it only in the runtime data directory, restrict file permissions where possible, and exclude it from backups shared with others.
+Floodgate documentation explicitly warns not to distribute its key because possession can enable identity bypass behavior within the configured architecture. Floodgate arrives in 0.2.0. Keep the live key only in the runtime data directory and restrict its file permissions where possible. Backups never contain it, so keep one separate copy in a safe place, such as a password manager, and not next to the backups. After a restore, put the key back from that copy.
 
 ## Plugin review checklist
 
@@ -85,7 +104,7 @@ If compromise is suspected:
 4. Rotate Floodgate key material if exposure is possible.
 5. Remove suspect plugins.
 6. Rebuild the container from pinned trusted images.
-7. Restore the world from a known-good backup if needed.
+7. Restore the world from a backup made before the compromise, if needed. See [Recover from a backup](08-operations.md#recover-from-a-backup). A backup also restores plugins, so remove suspect ones again before `make up`.
 8. Review operator, whitelist, and ban lists.
 
 ## Public server warning
