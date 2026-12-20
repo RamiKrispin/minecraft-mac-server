@@ -24,6 +24,10 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make backup     Back up the world and settings to MC_BACKUP_DIR, check it, prune old ones"
+	@echo "                  'make backup LABEL=pre-upgrade-v0.0.4' names one that is never pruned"
+	@echo "  make backups    List the backups, their versions, and whether they are intact"
+	@echo "  make backup-verify BACKUP=<file>  Check one backup file by file"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -74,6 +78,18 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Backups (scripts/backup.sh). The server may be running or stopped.
+.PHONY: backup backups backup-verify
+backup:
+	@./scripts/backup.sh backup $(if $(LABEL),"$(LABEL)")
+
+backups:
+	@./scripts/backup.sh list
+
+backup-verify:
+	@test -n "$(BACKUP)" || { echo "error: name the backup: make backup-verify BACKUP=<file>. 'make backups' lists them." >&2; exit 2; }
+	@./scripts/backup.sh verify "$(BACKUP)"
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
