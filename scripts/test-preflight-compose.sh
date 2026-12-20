@@ -8,7 +8,7 @@
 #
 # Prints PASS, FAIL, or SKIP per check, and saves the same output under
 # tmp/test-results/ (ignored by Git). Exit code 0 only if nothing failed.
-# Must run on the stock macOS /bin/bash 3.2. Takes about a minute and a half.
+# Must run on the stock macOS /bin/bash 3.2. Takes a little over a minute.
 
 set -u
 export LC_ALL=C
