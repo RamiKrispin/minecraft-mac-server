@@ -1,5 +1,6 @@
 # Thin wrappers. Only up and data-init start the server, through the start gate
 # in scripts/server.sh.
+# restore-test starts only a separate private test server (scripts/restore-test.sh).
 # Only "profile" writes repository files (config/site-profile.md and its backup).
 # Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
 # and only on a Mac whose profile role is host.
@@ -8,7 +9,7 @@
 .DEFAULT_GOAL := help
 
 # "config" and "versions" must be phony: config/ is also a directory.
-.PHONY: help preflight profile test config versions host-power up data-init stop logs inspect
+.PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
 
 VERSIONS_FILE := config/versions.env
 
@@ -24,6 +25,8 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make restore-test  Prove the newest backup (or BACKUP=<file>) loads, in a separate private server"
+	@echo "  make restore BACKUP=<file>  Put a backup back as the live world; keeps the current folder"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -74,6 +77,14 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Restore. The scripts read BACKUP, SIGN, SIGN_TEXT, ALLOW_VERSION_CHANGE, and
+# UP_TIMEOUT from the environment; make passes its command-line variables there.
+restore-test:
+	@./scripts/restore-test.sh
+
+restore:
+	@./scripts/restore.sh
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
