@@ -20,6 +20,7 @@ Run every command from the repository root. The last column is the release that 
 | `make restore-test` | Loads the newest backup in a separate temporary server. `BACKUP=<file>` picks another | 0.0.3 |
 | `make restore BACKUP=<file>` | Puts a backup back as the live world. Keeps the current data folder | 0.0.3 |
 | `make backup-schedule`, `make backup-unschedule` | Installs or removes the backup every 6 hours | 0.0.3 |
+| `make backup-schedule-status` | Shows whether the schedule is installed and the last scheduled result. Read-only | 0.0.3 |
 | `make update` | Upgrade with a backup first | later |
 
 ## First run
@@ -190,9 +191,10 @@ make backup-schedule DRY_RUN=1
 make backup-schedule
 ```
 
-This installs a LaunchAgent for your Mac user, without `sudo` ([ADR-008](../DECISIONS.md)). Every 6 hours it runs `make backup`, but only when the server is running.
+This installs a LaunchAgent for your Mac user, without `sudo` ([ADR-008](../DECISIONS.md)). Every 6 hours it runs `make backup` with the label `scheduled`, but only when the server is running. It first checks the backup folder the way `make backup` does, and installs nothing if that check fails.
 
-- **Log:** `runtime/logs/backup.log`.
+- **Log:** `runtime/logs/backup.log`. Each run ends with one `scheduled backup:` line: `OK`, `skipped` (the server is stopped or still starting, or Docker Desktop is not running), or `FAILED` with the reason.
+- **Check it:** `make backup-schedule-status` shows whether it is installed and the last result.
 - **Failure:** a macOS notification. See [A scheduled backup failed](09-troubleshooting.md#a-scheduled-backup-failed).
 - **Not covered:** nothing runs while you are signed out, for example when the Mac waits at the unlock screen after a power outage.
 
