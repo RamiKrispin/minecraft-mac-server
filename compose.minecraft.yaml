@@ -10,6 +10,13 @@ services:
     # running after STOP_DURATION seconds (image default: 60). Docker kills the
     # container after stop_grace_period, so keep it longer than STOP_DURATION.
     stop_grace_period: 2m
+    # Docker keeps at most 5 log files of 10 MB, so the container log cannot
+    # fill the disk. Applies when the container is next created.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "mc-health"]
       interval: 30s

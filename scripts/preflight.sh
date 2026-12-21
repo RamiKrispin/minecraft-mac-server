@@ -10,7 +10,9 @@
 # (scripts/host-power.sh is the only script that changes a Mac setting. It
 # sources this file for its detection functions and never runs main.)
 # The default run is READ-ONLY: its only writes are short-lived temporary
-# files, removed before it exits. Only --write-profile writes repository files:
+# files, removed before it exits. One of them is a small probe file in the backup
+# folder, the only way to know that a drive or NAS share really accepts writes.
+# Only --write-profile writes repository files:
 # config/site-profile.md, and a copy of the previous one under
 # runtime/profile-backups/ (both ignored by Git).
 #
@@ -63,6 +65,7 @@ PF_ENGINE_MATCH_HIGH_PCT=105  # engine above this share: WARN
 ENV_FILE_REL=.env
 ENV_EXAMPLE_REL=.env.example
 VERSIONS_REL=config/versions.env
+BACKUP_DEST_REL=scripts/lib/backup-dest.sh   # destination checks, shared with "make backup"
 PROFILE_REL=config/site-profile.md
 PROFILE_TEMPLATE_REL=config/site-profile.example.md
 PROFILE_BACKUP_REL=runtime/profile-backups
@@ -73,6 +76,7 @@ PROFILE_SECTION="## Detected by preflight"
 
 MIN_RAM_GIB=16        # docs/02: 16 GB recommended. Below this: WARN.
 MIN_DISK_FREE_GB=20   # docs/02: at least 20 GB free SSD space. Below this: FAIL.
+BACKUP_SPACE_FACTOR=3 # free space needed, in times the last backup (or the world)
 DOCKER_TIMEOUT=20     # seconds
 TOOL_TIMEOUT=30       # seconds
 
@@ -867,6 +871,98 @@ check_data_dir() {
   esac
 }
 
+# Prints the size in KiB (rounded up) of the newest backup in DIRECTORY, or
+# nothing when there is none. The name starts with the time, so the last name
+# is the newest. Symbolic links and other files are ignored.
+last_backup_kib() {
+  local path name newest="" bytes
+  local backup_re='^mcms-[0-9]{8}-[0-9]{6}-[A-Za-z0-9._-]+\.tar\.gz$'
+  for path in "$1"/mcms-*.tar.gz; do
+    name=${path##*/}
+    [[ "$name" =~ $backup_re ]] && [ -f "$path" ] && [ ! -L "$path" ] || continue
+    newest=$path
+  done
+  [ -n "$newest" ] || return 0
+  bytes=$(stat -f '%z' "$newest" 2>/dev/null)
+  is_uint "$bytes" && printf '%s' $(((bytes + 1023) / 1024))
+}
+
+# Prints the size in KiB of the saved world in DATA_FOLDER, or nothing. The
+# folder name must match LEVEL in compose.minecraft.yaml.
+world_kib() {
+  local kib
+  [ -d "$1/world" ] || return 0
+  kib=$(du -sk "$1/world" 2>/dev/null | awk 'END { print $1 }')
+  is_uint "$kib" && printf '%s' "$kib"
+}
+
+# show_kib KIB: a size for people.
+show_kib() {
+  awk -v k="$1" 'BEGIN {
+    if (k >= 1048576) printf "%.1f GiB", k / 1048576
+    else if (k >= 1024) printf "%.0f MiB", k / 1024
+    else printf "%d KiB", k
+  }'
+}
+
+# check_backup_dir BACKUP_VALUE DATA_VALUE (DATA_VALUE is empty when it already
+# failed its own check). The checks come from the file shared with "make backup";
+# the free space rule is applied here.
+check_backup_dir() {
+  local data="" dir out level message hint rc=0 free need basis="the last backup"
+  # shellcheck source=lib/backup-dest.sh
+  [ -r "$PF_ROOT/$BACKUP_DEST_REL" ] && . "$PF_ROOT/$BACKUP_DEST_REL" || {
+    fail "MC_BACKUP_DIR: not checked, because $BACKUP_DEST_REL is missing"
+    note "Restore it from Git."
+    return
+  }
+  case "$1" in
+    ./runtime/?*)
+      git_ignored "${1#./}/preflight-probe"
+      if [ $? -eq 1 ]; then
+        fail "MC_BACKUP_DIR is inside the repository and Git would not ignore it"
+        note "Backups must never be committed. Check .gitignore, or use ./runtime/backups."
+        return
+      fi
+      ;;
+  esac
+  [ -z "$2" ] || data=$(bdest_path "$2" "$PF_ROOT")
+  out=$(bdest_check "$1" "$data" "$PF_ROOT" "$PF_ROLE") || rc=1
+  while IFS=$'\t' read -r level message hint; do
+    case "$level" in
+      PASS) pass "$message" ;;
+      WARN) warn "$message" ;;
+      FAIL) fail "$message" ;;
+      *) continue ;;
+    esac
+    [ -z "$hint" ] || note "$hint"
+  done <<EOF
+$out
+EOF
+  [ "$rc" -eq 0 ] || return
+
+  dir=$(bdest_path "$1" "$PF_ROOT")
+  need=$(last_backup_kib "$dir")
+  if [ -z "$need" ] && [ -n "$data" ]; then
+    need=$(world_kib "$data")
+    basis="the world"
+  fi
+  free=$(bdest_free_kb "$dir")
+  if ! is_uint "$free"; then
+    warn "Backup free space: could not be detected"
+  elif [ -z "$need" ]; then
+    pass "Backup free space: $(show_kib "$free") (no backup or world to compare with yet)"
+  else
+    need=$((need * BACKUP_SPACE_FACTOR))
+    if [ "$free" -lt "$need" ]; then
+      fail "Backup free space: $(show_kib "$free"), but $(show_kib "$need") is needed ($BACKUP_SPACE_FACTOR times $basis)"
+      note "Free some space on that volume, or set another folder for MC_BACKUP_DIR in .env."
+    else
+      pass "Backup free space: $(show_kib "$free") ($(show_kib "$need") needed, $BACKUP_SPACE_FACTOR times $basis)"
+    fi
+  fi
+}
+
 # check_memory HEAP_VALUE VM_VALUE (either may be empty when already reported)
 check_memory() {
   local heap="" vm="" overhead="" need="" ram="" limit="" engine=""
@@ -1027,7 +1123,7 @@ read_target_release() {
 
 check_env() {
   local key mark required=0 present=0 bad=0 shell_value
-  local bind="" data="" heap="" vm="" eula=""
+  local bind="" data="" backup="" fails heap="" vm="" eula=""
   if [ ! -r "$PF_ROOT/$ENV_EXAMPLE_REL" ] || ! env_read_annotations; then
     fail "Settings: .env.example is missing, unreadable, or a setting lacks its @required/@optional line"
     note "Restore .env.example from Git."
@@ -1086,6 +1182,7 @@ check_env() {
     case "$key" in
       MC_BIND_ADDRESS) bind=$PF_ENV_VALUE ;;
       MC_DATA_DIR) data=$PF_ENV_VALUE ;;
+      MC_BACKUP_DIR) backup=$PF_ENV_VALUE ;;
       MC_HEAP_SIZE) heap=$PF_ENV_VALUE ;;
       DOCKER_VM_MEMORY) vm=$PF_ENV_VALUE ;;
       MINECRAFT_EULA) eula=$PF_ENV_VALUE ;;
@@ -1099,7 +1196,10 @@ EOF
     pass "Required settings for release $PF_TARGET_RELEASE: all $required present"
   fi
   [ -z "$bind" ] || check_bind_address "$bind"
+  fails=$PF_FAIL_COUNT
   [ -z "$data" ] || check_data_dir "$data"
+  [ "$PF_FAIL_COUNT" -eq "$fails" ] || data=""
+  [ -z "$backup" ] || check_backup_dir "$backup" "$data"
   check_memory "$heap" "$vm"
   case "$eula" in
     '') ;;

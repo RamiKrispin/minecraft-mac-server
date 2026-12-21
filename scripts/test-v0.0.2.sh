@@ -348,6 +348,7 @@ prepare_checkout() {
     (
       umask 077
       sed -e "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/$DATA_NAME|" \
+        -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
         -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' \
         -e 's|^DOCKER_VM_MEMORY=.*|DOCKER_VM_MEMORY=4G|' \
         -e "s|^MINECRAFT_EULA=.*|MINECRAFT_EULA=$eula|" \
@@ -355,7 +356,7 @@ prepare_checkout() {
     ) &&
     cp -p "$WORK/.env" "$T/env.good" &&
     cp "$WORK/compose.minecraft.yaml" "$T/compose.minecraft.good" &&
-    mkdir -p "$WORK/runtime"
+    mkdir -p "$WORK/runtime/backups"
 }
 
 # The copy must never act on your real server: its resolved project name is the
