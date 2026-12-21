@@ -25,6 +25,10 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make backup     Back up the world and settings to MC_BACKUP_DIR, check it, prune old ones"
+	@echo "                  'make backup LABEL=pre-upgrade-v0.0.4' names one that is never pruned"
+	@echo "  make backups    List the backups, their versions, and whether they are intact"
+	@echo "  make backup-verify BACKUP=<file>  Check one backup file by file"
 	@echo "  make restore-test  Prove the newest backup (or BACKUP=<file>) loads, in a separate private server"
 	@echo "  make restore BACKUP=<file>  Put a backup back as the live world; keeps the current folder"
 	@echo "  make config     Validate the Compose configuration without starting anything"
@@ -77,6 +81,18 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Backups (scripts/backup.sh). The server may be running or stopped.
+.PHONY: backup backups backup-verify
+backup:
+	@./scripts/backup.sh backup $(if $(LABEL),"$(LABEL)")
+
+backups:
+	@./scripts/backup.sh list
+
+backup-verify:
+	@test -n "$(BACKUP)" || { echo "error: name the backup: make backup-verify BACKUP=<file>. 'make backups' lists them." >&2; exit 2; }
+	@./scripts/backup.sh verify "$(BACKUP)"
 
 # Restore. The scripts read BACKUP, SIGN, SIGN_TEXT, ALLOW_VERSION_CHANGE, and
 # UP_TIMEOUT from the environment; make passes its command-line variables there.
