@@ -33,6 +33,43 @@ The message names the cause. The common ones:
 
 The Mac waits at the unlock screen until you sign in. Sign in, give Docker Desktop a minute or two, then run `make inspect`. See [Recovery after a power outage or crash](08-operations.md#recovery-after-a-power-outage-or-crash).
 
+### `make backup` fails
+
+The message names the reason, and earlier backups are untouched. The folder is `MC_BACKUP_DIR` in `.env`. Fix the cause, then run `make preflight` and `make backup`.
+
+- **Not set:** set `MC_BACKUP_DIR` in `.env`. See [Choose where backups go](08-operations.md#choose-where-backups-go).
+- **Folder missing:** check the path for a typing mistake. If it is right, create the folder with `mkdir -p <folder>`.
+- **Drive or NAS not mounted:** connect the drive, or open the NAS share in Finder, and check that it appears in `/Volumes`. Do not create the missing folder under `/Volumes` yourself: the backups would go to the Mac's own disk. If macOS mounted the drive under another name, such as `<drive> 1`, eject it, remove the empty leftover folder, and connect it again.
+- **Not writable:** check the permissions in Finder (Get Info). macOS can only read a drive formatted as NTFS.
+- **Not enough space:** the folder needs at least three times the size of the last backup. Delete old `pre-upgrade` backups you no longer need, but keep those of the last two upgrades, or choose a larger disk. The Mac's own disk also needs room for a temporary copy of the world.
+- **Same disk as the world:** a warning on a development Mac and a failure on a host Mac. Use an external drive or NAS on a host.
+
+If a backup was interrupted, for example by a forced quit or a crash of the Mac while the server kept running, make sure the server is saving again:
+
+```bash
+docker exec minecraft-mac-server-minecraft-1 rcon-cli save-on
+```
+
+### A scheduled backup failed
+
+A macOS notification reports it. The server keeps running, but there is no new backup.
+
+1. Read the end of the log: `tail -n 50 runtime/logs/backup.log`.
+2. Fix the cause with the list above.
+3. Run `make backup` yourself to confirm the fix. The next scheduled run then works without another step.
+
+### Scheduled backups do not appear
+
+- The schedule runs only while you are signed in and the server is running. A stopped server gets no scheduled backup.
+- Check the date of the last entry in `runtime/logs/backup.log`, then run `make backup-schedule` again to reinstall it.
+- If you moved or renamed the repository folder, run `make backup-schedule` again from the new place.
+- Notifications can be hidden by a Focus mode or in System Settings, Notifications. Check `make backups` regularly instead of relying on them alone.
+
+### `make restore` refuses
+
+- **The server is running:** run `make stop`, then try again.
+- **The checksum does not match, or its file is missing:** the copy is damaged or incomplete. Copy both files again from the original, or choose another backup. Do not unpack it by hand.
+
 ### “Connection refused”
 
 The target address is reachable but no process is listening. Check Compose status, container logs, and host listeners.
