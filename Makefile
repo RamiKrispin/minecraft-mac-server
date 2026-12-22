@@ -37,6 +37,11 @@ help:
 	@echo "                          'make backup-schedule DRY_RUN=1' shows it and installs nothing"
 	@echo "  make backup-unschedule  Remove the schedule; keeps every backup"
 	@echo "  make backup-schedule-status  Read-only: installed, loaded, and the last scheduled result"
+	@echo "  make players    Read-only: the allowlist, the operators, and who is online"
+	@echo "  make player-add NAME=<name>     Let a Java account join (running server)"
+	@echo "  make player-remove NAME=<name>  Take it off the allowlist, with operator rights; disconnects it"
+	@echo "  make op-add NAME=<name>         Make an allowlisted player an operator"
+	@echo "  make op-remove NAME=<name>      Take operator rights away"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -119,6 +124,32 @@ restore-test:
 
 restore:
 	@./scripts/restore.sh
+
+# Players (scripts/players.sh, ADR-012). NAME counts only when it is given on the
+# make command line, never from the shell's environment. It is passed on as plain
+# text through the environment, so neither make nor the shell runs any part of it.
+ifeq ($(origin NAME),command line)
+override NAME := $(value NAME)
+else
+override NAME :=
+endif
+export NAME
+
+.PHONY: players player-add player-remove op-add op-remove
+players:
+	@./scripts/players.sh list
+
+player-add:
+	@./scripts/players.sh add "$$NAME"
+
+player-remove:
+	@./scripts/players.sh remove "$$NAME"
+
+op-add:
+	@./scripts/players.sh op-add "$$NAME"
+
+op-remove:
+	@./scripts/players.sh op-remove "$$NAME"
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
