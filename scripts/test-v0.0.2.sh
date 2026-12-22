@@ -11,8 +11,9 @@
 #   under tmp/, with a throwaway .env, profile, data folder, and its own
 #   Compose project name, so your server's container and world are never used.
 # - It boots a real Paper server (disposable world, 127.0.0.1 only) only when
-#   MINECRAFT_EULA=TRUE is in your .env in this checkout. That one line is the
-#   only thing read from your .env; the script never accepts the EULA for you.
+#   MINECRAFT_EULA=TRUE is in your .env in this checkout (or, in a Git worktree
+#   without one, in the main checkout). That one line is the only thing read
+#   from your .env; the script never accepts the EULA for you.
 #   A first boot downloads the server files from Mojang and Paper.
 # - It skips the boot when your server is running or port 25565 is in use. It
 #   never stops your server, pulls an image, or changes a Mac setting.
@@ -325,9 +326,17 @@ combine() {
     git -C "$WORK" add -A
 }
 
+# The .env of this checkout, or of the main checkout when this is a Git
+# worktree without one (v0.0.3), so a worktree tests its own code.
 operator_accepted_eula() {
-  [ -f "$ROOT/.env" ] &&
-    sed -n 's/^MINECRAFT_EULA=//p' "$ROOT/.env" | tail -n 1 | tr -d '\r' | grep -qix 'true'
+  local f main
+  main=$(CDPATH='' cd "$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)/.." >/dev/null 2>&1 && pwd -P)
+  for f in "$ROOT/.env" "${main:-$ROOT}/.env"; do
+    [ -f "$f" ] || continue
+    sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -n 1 | tr -d '\r' | grep -qix 'true'
+    return
+  done
+  return 1
 }
 
 # Writes the test project name over any mention of the real one in a copied file.
@@ -548,7 +557,7 @@ BASELINE_UP=0
 boot_blocker() { # prints why no server may be booted, or nothing
   local image=$1
   if ! operator_accepted_eula; then
-    printf 'the Minecraft EULA is not accepted: set MINECRAFT_EULA=TRUE in .env in this checkout yourself'
+    printf 'the Minecraft EULA is not accepted: set MINECRAFT_EULA=TRUE in .env yourself'
   elif ! docker image inspect "$image" >/dev/null 2>&1; then
     printf 'the pinned image is not on this Mac'
   elif [ -n "$(containers_of "$REAL_PROJECT")" ]; then
@@ -830,7 +839,13 @@ release_checks() {
   run "scripts/test-compose-runtime.sh" in_root ./scripts/test-compose-runtime.sh
   check "$RC" "scripts/test-compose-runtime.sh" "scripts/test-compose-runtime.sh (exit $RC)"
   run "scripts/test-lifecycle.sh" in_root ./scripts/test-lifecycle.sh
-  check "$RC" "scripts/test-lifecycle.sh" "scripts/test-lifecycle.sh (exit $RC)"
+  # It exits 1 when it only skipped a check (for example while your server
+  # runs): that is a SKIP here, not a failure.
+  if [ "$RC" -ne 0 ] && has 'Result: INCOMPLETE' && has_re 'Summary: [0-9]+ passed, 0 failed'; then
+    skip "scripts/test-lifecycle.sh: nothing failed, but a check was skipped (see above)"
+  else
+    check "$RC" "scripts/test-lifecycle.sh" "scripts/test-lifecycle.sh (exit $RC)"
+  fi
 
   step "Pins and Compose configuration"
   run "make versions" in_work versions

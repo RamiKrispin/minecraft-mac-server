@@ -19,10 +19,12 @@
 #   preflight-compose  scripts/test-preflight-compose.sh  (v0.0.3)
 #   v0.0.2             scripts/test-v0.0.2.sh             (boots a test server;
 #                      with --no-boot: test-compose-runtime.sh and test-lifecycle.sh).
-#                      Run from a worktree, it runs in the main checkout, the
-#                      only one with the .env line MINECRAFT_EULA=TRUE it needs.
+#                      In a worktree it reads MINECRAFT_EULA=TRUE from the main
+#                      checkout's .env and tests this checkout's code.
 #   restore            scripts/test-restore.sh            (v0.0.3, boots)
 #   backup             scripts/test-backup.sh             (v0.0.3, boots)
+#   schedule           scripts/test-backup-schedule.sh    (v0.0.3; loads a test
+#                      LaunchAgent for a moment, never your own schedule)
 #
 # Where a suite runs: from this checkout when it has the script, otherwise from
 # the Git worktree of the branch that holds it (for example
@@ -48,7 +50,7 @@
 set -u
 export LC_ALL=C
 
-ALL_PARTS="settings docs v0.0.1 preflight-compose v0.0.2 restore backup"
+ALL_PARTS="settings docs v0.0.1 preflight-compose v0.0.2 restore backup schedule"
 CONTAINER=minecraft-mac-server-minecraft-1
 
 usage() {
@@ -429,13 +431,7 @@ run_suite() {
   local part=$1 script=$2 branch=$3 dir log rc start result summary
   shift 3
   say ""
-  # test-v0.0.2.sh reads MINECRAFT_EULA only from the .env of the checkout it
-  # runs in, and a worktree has none: run it from the main checkout then.
-  if [ "$script" = test-v0.0.2.sh ] && [ ! -f "$ROOT/.env" ] && [ -r "$MAIN/scripts/$script" ]; then
-    dir=$MAIN
-  else
-    dir=$(find_suite "$script" "$branch")
-  fi
+  dir=$(find_suite "$script" "$branch")
   [ -n "$dir" ] || {
     say "=== $part: scripts/$script"
     skip "$part: scripts/$script is not in this checkout${branch:+ or in a worktree of $branch}"
@@ -470,7 +466,8 @@ if [ "$LIST" -eq 1 ]; then
   for entry in "docs:test-docs.sh:milestone/v0.0.3/docs" "v0.0.1:test-preflight.sh:" \
     "preflight-compose:test-preflight-compose.sh:milestone/v0.0.3/preflight-compose" \
     "v0.0.2:test-v0.0.2.sh:" "restore:test-restore.sh:milestone/v0.0.3/restore" \
-    "backup:test-backup.sh:milestone/v0.0.3/backup-core"; do
+    "backup:test-backup.sh:milestone/v0.0.3/backup-core" \
+    "schedule:test-backup-schedule.sh:milestone/v0.0.3/schedule"; do
     part=${entry%%:*}; rest=${entry#*:}; script=${rest%%:*}; branch=${rest#*:}
     if dir=$(find_suite "$script" "$branch"); then where=$(rel "$dir"); else where="NOT FOUND"; fi
     printf '  %-18s scripts/%-27s %s\n' "$part" "$script" "$where"
@@ -550,6 +547,8 @@ else
   wanted restore && run_suite restore test-restore.sh milestone/v0.0.3/restore --no-boot
   wanted backup && run_suite backup test-backup.sh milestone/v0.0.3/backup-core --no-boot
 fi
+
+wanted schedule && run_suite schedule test-backup-schedule.sh milestone/v0.0.3/schedule
 
 restart_server
 
