@@ -63,6 +63,7 @@ A macOS notification reports it. The server keeps running, but there is no new b
 - The schedule runs only while you are signed in and the server is running. A stopped server gets no scheduled backup.
 - Check the date of the last entry in `runtime/logs/backup.log`, then run `make backup-schedule` again to reinstall it.
 - If you moved or renamed the repository folder, run `make backup-schedule` again from the new place.
+- `make backup-schedule-status` shows whether the schedule is installed, loaded, and for which folder.
 - Notifications can be hidden by a Focus mode or in System Settings, Notifications. Check `make backups` regularly instead of relying on them alone.
 
 ### `make restore` refuses

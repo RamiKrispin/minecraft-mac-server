@@ -2,6 +2,8 @@
 # in scripts/server.sh.
 # restore-test starts only a separate private test server (scripts/restore-test.sh).
 # Only "profile" writes repository files (config/site-profile.md and its backup).
+# Only "backup-schedule" and "backup-unschedule" add or remove a per-user
+# LaunchAgent (~/Library/LaunchAgents), without sudo.
 # Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
 # and only on a Mac whose profile role is host.
 # Run from the repository root. Compatible with GNU make 3.81 (macOS).
@@ -31,6 +33,10 @@ help:
 	@echo "  make backup-verify BACKUP=<file>  Check one backup file by file"
 	@echo "  make restore-test  Prove the newest backup (or BACKUP=<file>) loads, in a separate private server"
 	@echo "  make restore BACKUP=<file>  Put a backup back as the live world; keeps the current folder"
+	@echo "  make backup-schedule    Back up every 6 hours while the server runs (a LaunchAgent, no sudo)"
+	@echo "                          'make backup-schedule DRY_RUN=1' shows it and installs nothing"
+	@echo "  make backup-unschedule  Remove the schedule; keeps every backup"
+	@echo "  make backup-schedule-status  Read-only: installed, loaded, and the last scheduled result"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -93,6 +99,18 @@ backups:
 backup-verify:
 	@test -n "$(BACKUP)" || { echo "error: name the backup: make backup-verify BACKUP=<file>. 'make backups' lists them." >&2; exit 2; }
 	@./scripts/backup.sh verify "$(BACKUP)"
+
+# Scheduled backups (scripts/backup-schedule.sh, ADR-008). DRY_RUN=1 shows the
+# change only.
+.PHONY: backup-schedule backup-unschedule backup-schedule-status
+backup-schedule:
+	@./scripts/backup-schedule.sh install $(if $(DRY_RUN),--dry-run)
+
+backup-unschedule:
+	@./scripts/backup-schedule.sh uninstall $(if $(DRY_RUN),--dry-run)
+
+backup-schedule-status:
+	@./scripts/backup-schedule.sh status
 
 # Restore. The scripts read BACKUP, SIGN, SIGN_TEXT, ALLOW_VERSION_CHANGE, and
 # UP_TIMEOUT from the environment; make passes its command-line variables there.
