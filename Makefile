@@ -1,6 +1,9 @@
 # Thin wrappers. Only up and data-init start the server, through the start gate
 # in scripts/server.sh.
+# restore-test starts only a separate private test server (scripts/restore-test.sh).
 # Only "profile" writes repository files (config/site-profile.md and its backup).
+# Only "backup-schedule" and "backup-unschedule" add or remove a per-user
+# LaunchAgent (~/Library/LaunchAgents), without sudo.
 # Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
 # and only on a Mac whose profile role is host.
 # Run from the repository root. Compatible with GNU make 3.81 (macOS).
@@ -8,7 +11,7 @@
 .DEFAULT_GOAL := help
 
 # "config" and "versions" must be phony: config/ is also a directory.
-.PHONY: help preflight profile test config versions host-power up data-init stop logs inspect
+.PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
 
 VERSIONS_FILE := config/versions.env
 
@@ -24,6 +27,16 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make backup     Back up the world and settings to MC_BACKUP_DIR, check it, prune old ones"
+	@echo "                  'make backup LABEL=pre-upgrade-v0.0.4' names one that is never pruned"
+	@echo "  make backups    List the backups, their versions, and whether they are intact"
+	@echo "  make backup-verify BACKUP=<file>  Check one backup file by file"
+	@echo "  make restore-test  Prove the newest backup (or BACKUP=<file>) loads, in a separate private server"
+	@echo "  make restore BACKUP=<file>  Put a backup back as the live world; keeps the current folder"
+	@echo "  make backup-schedule    Back up every 6 hours while the server runs (a LaunchAgent, no sudo)"
+	@echo "                          'make backup-schedule DRY_RUN=1' shows it and installs nothing"
+	@echo "  make backup-unschedule  Remove the schedule; keeps every backup"
+	@echo "  make backup-schedule-status  Read-only: installed, loaded, and the last scheduled result"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
@@ -74,6 +87,38 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Backups (scripts/backup.sh). The server may be running or stopped.
+.PHONY: backup backups backup-verify
+backup:
+	@./scripts/backup.sh backup $(if $(LABEL),"$(LABEL)")
+
+backups:
+	@./scripts/backup.sh list
+
+backup-verify:
+	@test -n "$(BACKUP)" || { echo "error: name the backup: make backup-verify BACKUP=<file>. 'make backups' lists them." >&2; exit 2; }
+	@./scripts/backup.sh verify "$(BACKUP)"
+
+# Scheduled backups (scripts/backup-schedule.sh, ADR-008). DRY_RUN=1 shows the
+# change only.
+.PHONY: backup-schedule backup-unschedule backup-schedule-status
+backup-schedule:
+	@./scripts/backup-schedule.sh install $(if $(DRY_RUN),--dry-run)
+
+backup-unschedule:
+	@./scripts/backup-schedule.sh uninstall $(if $(DRY_RUN),--dry-run)
+
+backup-schedule-status:
+	@./scripts/backup-schedule.sh status
+
+# Restore. The scripts read BACKUP, SIGN, SIGN_TEXT, ALLOW_VERSION_CHANGE, and
+# UP_TIMEOUT from the environment; make passes its command-line variables there.
+restore-test:
+	@./scripts/restore-test.sh
+
+restore:
+	@./scripts/restore.sh
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }

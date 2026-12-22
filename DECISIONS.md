@@ -47,3 +47,35 @@
 **Why:** Disk encryption protects the Mac's personal files and the world, backups staged locally, and the Floodgate key. Automatic login cannot be used with FileVault. The operator accepts that the server stays down until someone signs in.
 
 **Consequence:** The host Mac restarts automatically after a power failure (`pmset autorestart 1`) and then waits at the unlock screen. Once the operator signs in, Docker Desktop starts and brings the server back without further steps. Recovery time depends on the operator being available. Revisit this if unattended recovery becomes a requirement.
+
+## ADR-007 — Consistent backups through RCON while the server runs
+
+**Decision (2026-12-20):** Take each backup with RCON inside the container: `save-off`, `save-all flush`, copy the data to a staging folder on the Mac's disk, `save-on`, then archive from staging. `save-on` always runs, through a trap.
+
+**Why:** The server keeps running and players stay connected. Stopping the server would interrupt play at every scheduled backup, and a backup sidecar would add a second image to pin and a second container with access to the data.
+
+**Consequence:** World saving is paused only during the local copy. The Mac's disk needs room for the staging copy, and the script must restore `save-on` after any failure.
+
+## ADR-008 — Scheduled backups through a user LaunchAgent
+
+**Decision (2026-12-20):** A user LaunchAgent runs every 6 hours. It runs `make backup` only when the server is running, logs to `runtime/logs/backup.log`, and shows a macOS notification on failure.
+
+**Why:** It runs while the operator is signed in, the same condition as Docker Desktop (ADR-002, ADR-006), needs no `sudo`, and makes a failure visible on the Mac.
+
+**Consequence:** No scheduled backup runs before sign-in. The operator installs and removes the agent explicitly with `make backup-schedule` and `make backup-unschedule`.
+
+## ADR-009 — Live restore keeps the old data folder
+
+**Decision (2026-12-20):** `make restore` refuses while the server runs, renames the current data folder to `<folder>.before-restore-<time>`, and unpacks the backup into a fresh folder. It never deletes the old folder. The operator then runs `make up`.
+
+**Why:** Player world data comes first. A wrong or damaged backup can be undone, and a command leaves less room for mistakes than manual steps under pressure.
+
+**Consequence:** Each restore needs disk space for a second copy of the data, and the operator removes old `.before-restore-` folders by hand.
+
+## ADR-010 — Backup retention, log rotation, and no off-device copy yet
+
+**Decision (2026-12-20):** Accept section 4 of `ai/MAINTENANCE_PLAN.md` for 0.0.3. Keep 48 scheduled, 14 daily, 8 weekly, and 6 monthly backups; the last 2 `pre-upgrade` backups are never pruned automatically. Rotate Docker logs (`json-file`, `max-size: 10m`, `max-file: 5`). Defer the off-device copy to after 0.3.0.
+
+**Why:** The monthly tier covers damage noticed late, the `pre-upgrade` backups make rollback possible, and log rotation keeps container logs from filling the disk. An off-device copy would add a tool, an encryption key to manage, and a second destination.
+
+**Consequence:** Known limit until the off-device copy exists: losing both the Mac and the backup destination loses the world.

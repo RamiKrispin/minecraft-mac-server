@@ -1,7 +1,7 @@
 #!/bin/bash
-# Checks for the v0.0.2 Compose runtime changes: the fixed project name, no
-# RCON password in the configuration, the fixed world name, and a data folder
-# that is never created.
+# Checks for the Compose runtime settings: the fixed project name, no RCON
+# password in the configuration, the fixed world name, a data folder that is
+# never created, and container log rotation (0.0.3).
 #
 # Runs in a temporary copy of the Compose files with a throwaway .env and its
 # own project name. It does not read your .env, pull an image, or start a
@@ -76,6 +76,7 @@ mkdir -p "$WORK/config" "$WORK/scripts"
 cp "$ROOT/compose.yaml" "$ROOT/compose.minecraft.yaml" "$ROOT/Makefile" \
   "$ROOT/.env.example" "$ROOT/.gitignore" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
+cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
 # A throwaway .env from the example, with a test data folder.
 sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./data|" "$ROOT/.env.example" >"$WORK/.env"
 chmod 600 "$WORK/.env"
@@ -142,15 +143,24 @@ else
   fail "Bind mount has create_host_path: false"
 fi
 
+# 12. Log rotation in the configuration.
+if printf '%s\n' "$CONFIG" | grep -Eq '^[[:space:]]+driver: json-file$' &&
+  printf '%s\n' "$CONFIG" | grep -Eq '^[[:space:]]+max-size: "?10m"?$' &&
+  printf '%s\n' "$CONFIG" | grep -Eq '^[[:space:]]+max-file: "5"$'; then
+  pass "Log rotation is set: json-file, 5 files of 10 MB"
+else
+  fail "Log rotation is set: json-file, 5 files of 10 MB"
+fi
+
 # Docker checks: create only, under the test project name.
 if ! docker info >/dev/null 2>&1; then
-  skip "Docker checks (8 to 11)" "Docker is not running. Start Docker Desktop and run again."
+  skip "Docker checks (8 to 11, 13, 14)" "Docker is not running. Start Docker Desktop and run again."
 else
   IMAGE=$(sed -n 's/^MINECRAFT_IMAGE=//p' "$WORK/config/versions.env")
   REAL_BEFORE=$(real_containers)
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    skip "Docker checks (8 to 10)" "The pinned image is not present. This script does not pull it."
+    skip "Docker checks (8 to 10, 13, 14)" "The pinned image is not present. This script does not pull it."
   else
     # 8. A missing data folder stops the create and is not created.
     rm -rf "$WORK/data"
@@ -186,6 +196,22 @@ else
         pass "Created container has LEVEL=world"
       else
         fail "Created container has LEVEL=world" "LEVEL is '${level}'."
+      fi
+      # 13. The created container really has the log limits.
+      logconf=$(docker inspect --format '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}} {{index .HostConfig.LogConfig.Config "max-file"}}' "$cid" 2>/dev/null)
+      if [ "$logconf" = "json-file 10m 5" ]; then
+        pass "Created container has the log limits"
+      else
+        fail "Created container has the log limits" "Log settings: '${logconf}'."
+      fi
+      # 14. The start gate's own checks accept this container.
+      gate=$(cd "$WORK" && COMPOSE_PROJECT_NAME=$TEST_PROJECT /bin/bash -c '
+        . scripts/server.sh
+        resolve_config && container_checks "$1"' gate "$cid" 2>&1)
+      if [ $? -eq 0 ]; then
+        pass "The start gate accepts the container"
+      else
+        fail "The start gate accepts the container" "$(printf '%s\n' "$gate" | grep -A1 FAIL | head -4)"
       fi
       # 10. Only TCP 25565 on 127.0.0.1 is published.
       ports=$(docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{$p}} {{.HostIp}}:{{.HostPort}}{{println}}{{end}}{{end}}' "$cid" 2>/dev/null | sed '/^$/d')
