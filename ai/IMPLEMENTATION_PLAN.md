@@ -37,7 +37,7 @@
 | Release | Tests |
 |---|---|
 | **0.0.1–0.0.3** | AT-01 Compose validation, AT-02 persistent world, AT-03 clean shutdown, AT-10 backup integrity (including a scheduled run, the version manifest, and a visible failure for an unavailable destination), and AT-11 isolated restore. Add an upgrade rollback check using the pre-upgrade backup. |
-| **0.1.0** | AT-05 allowlist denial and AT-13 repository and secrets scan. Add two MVP checks for an approved Java login on the Mac and denial from a second device. |
+| **0.1.0** | AT-05 allowlist denial and AT-13 repository and secrets scan. Add AT-15 approved Java login on the Mac and AT-16 no access from a second device. |
 | **0.1.1** | AT-14 cross-Mac restore (new): fresh clone and setup on a second Mac, restore of a backup from the development Mac, matching versions and allowlist, and no start of the world on the old host. Repeat AT-13 to confirm no machine-specific settings were committed. |
 | **0.2.0** | AT-04 Java LAN join, AT-08 no public exposure (extended with the paired LAN-on, Tailscale-off check; an allowlist rejection counts as a failure), AT-09 Bedrock join, and AT-12 resource limits. Repeat allowlist and backup/restore checks with cross-play enabled. |
 | **0.3.0** | AT-06 approved Tailscale join and AT-07 unauthorized Tailscale denial. Repeat the public exposure check and test remote Bedrock access when enabled. |
