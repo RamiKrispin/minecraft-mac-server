@@ -17,10 +17,12 @@
 #   2. AT-02 (persistent world): in a temporary copy with its own project name
 #      and a disposable world, place a sign, stop, REMOVE the container, start
 #      a new one with make up, and read the sign again.
+#   2b. The rollback rehearsal (5.3), scripts/test-rollback.sh: a pre-upgrade
+#      backup, a newer Paper build, and the rollback, in another temporary copy.
 #   3. Every suite, through scripts/test-all.sh: your real settings, docs,
 #      v0.0.1, preflight-compose, v0.0.2, restore, backup, and schedule.
-#   4. Operator steps of wave C, read-only: a real scheduled backup in the main
-#      checkout's log (5.2) and the rollback rehearsal (5.3).
+#   4. Operator step of wave C, read-only: a real scheduled backup in the main
+#      checkout's log (5.2).
 #   5. The acceptance table: each acceptance test of the plan with PASS, FAIL,
 #      or SKIP, from the checks above.
 #
@@ -336,6 +338,26 @@ else
   at02
 fi
 
+# --- 2b. Rollback rehearsal (5.3), while the port is still free ---------------------
+
+say ""
+say "=== 2b. Rollback rehearsal on a disposable copy (scripts/test-rollback.sh)"
+if [ "$BOOT" -eq 0 ]; then
+  skip "5.3: rollback rehearsal" "--no-boot"
+elif [ ! -x scripts/test-rollback.sh ]; then
+  skip "5.3: rollback rehearsal" "scripts/test-rollback.sh does not exist here"
+else
+  ./scripts/test-rollback.sh </dev/null >"$T/rollback.out" 2>&1
+  rb=$?
+  cp "$T/rollback.out" "$ROOT/tmp/test-results/v0.0.3-$STAMP-rollback.log"
+  sed -n '/^=== Summary/,$p' "$T/rollback.out" | sed '/^=== Summary/d; /^Saved:/d; s/^/    /' | tee -a "$RESULT"
+  case "$rb" in
+    0) pass "5.3: rollback rehearsal (scripts/test-rollback.sh)" ;;
+    3) skip "5.3: rollback rehearsal" "$(grep -A1 '  SKIP' "$T/rollback.out" | sed -n '2p' | sed 's/^ *//')" ;;
+    *) fail "5.3: rollback rehearsal (scripts/test-rollback.sh)" "$(grep -E '^  FAIL' "$T/rollback.out" | head -2 | sed 's/^ *//' | tr '\n' ' ')" ;;
+  esac
+fi
+
 # --- 3. Every suite ----------------------------------------------------------------
 
 say ""
@@ -390,7 +412,7 @@ esac
 # --- 4. Operator steps of wave C (read-only) ------------------------------------------
 
 say ""
-say "=== 4. Operator steps of wave C (read-only)"
+say "=== 4. Operator step of wave C (read-only)"
 plist="$HOME/Library/LaunchAgents/$SCHEDULE_LABEL.plist"
 log="$MAIN/runtime/logs/backup.log"
 if [ ! -f "$plist" ]; then
@@ -401,16 +423,6 @@ elif ! grep -q '^scheduled backup: .* OK, ' "$log" 2>/dev/null; then
   skip "5.2: a real scheduled backup" "installed, but no OK line in runtime/logs/backup.log yet: keep the server running for 6 hours"
 else
   pass "5.2: a real scheduled backup: $(grep '^scheduled backup: .* OK, ' "$log" | tail -1 | sed 's/^scheduled backup: //; s/ OK, .*//')"
-fi
-if [ -x scripts/test-rollback.sh ]; then
-  if ./scripts/test-rollback.sh </dev/null >"$T/rollback.out" 2>&1; then
-    pass "5.3: rollback rehearsal (scripts/test-rollback.sh)"
-  else
-    fail "5.3: rollback rehearsal (scripts/test-rollback.sh)" "$(grep -E 'FAIL' "$T/rollback.out" | head -2 | tr '\n' ' ')"
-  fi
-  cp "$T/rollback.out" "$ROOT/tmp/test-results/v0.0.3-$STAMP-rollback.log"
-else
-  skip "5.3: rollback rehearsal" "wave C: scripts/test-rollback.sh does not exist yet"
 fi
 
 # --- 5. Acceptance table -------------------------------------------------------------
