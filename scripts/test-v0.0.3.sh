@@ -132,22 +132,27 @@ EOF
 
 STOPPED_BY_US=0
 WORK=""
+# Starts the real server again if this script stopped it. Returns 1 if make up
+# failed.
+restart_server() {
+  [ "$STOPPED_BY_US" -eq 1 ] || return 0
+  STOPPED_BY_US=0
+  say ""
+  say "=== Starting your server again (make up in the main checkout)"
+  if (cd "$MAIN" && make -s up) >"$ROOT/tmp/test-results/v0.0.3-$STAMP-make-up.log" 2>&1; then
+    say "  PASS  your server was started again"
+  else
+    say "  FAIL  make up failed: see tmp/test-results/v0.0.3-$STAMP-make-up.log, then run make up yourself"
+    return 1
+  fi
+}
 cleanup() {
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
     (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
   fi
   chmod -R u+w "${T:?}" 2>/dev/null
   rm -rf "${T:?}"
-  if [ "$STOPPED_BY_US" -eq 1 ]; then
-    STOPPED_BY_US=0
-    say ""
-    say "=== Starting your server again (make up in the main checkout)"
-    if (cd "$MAIN" && make -s up) >"$ROOT/tmp/test-results/v0.0.3-$STAMP-make-up.log" 2>&1; then
-      say "  PASS  your server was started again"
-    else
-      say "  FAIL  make up failed: see tmp/test-results/v0.0.3-$STAMP-make-up.log, then run make up yourself"
-    fi
-  fi
+  restart_server
 }
 trap cleanup EXIT
 trap 'say ""; say "Interrupted."; exit 130' INT TERM
@@ -349,12 +354,38 @@ if [ -z "$ALL_TXT" ] || [ "$(ls "$ROOT"/tmp/test-results/test-all-*.txt | wc -l 
   ALL_TXT=/dev/null ALL_DIR=/nonexistent
 else
   sed -n '/^=== Summary/,$p' "$ALL_TXT" | sed '/^Saved:/d; s/^/    /' | tee -a "$RESULT"
-  case "$(grep '^Result:' "$ALL_TXT" | tail -1)" in
-    "Result: PASS") pass "scripts/test-all.sh: every part passed" ;;
-    *INCOMPLETE*) skip "scripts/test-all.sh: nothing failed, but parts were skipped" "see $(rel "$ALL_TXT")" ;;
-    *) fail "scripts/test-all.sh: something failed (exit $ALL_RC)" "see $(rel "$ALL_TXT") and $(rel "$ALL_DIR")/" ;;
-  esac
 fi
+
+# The settings part checks your running server too. If this script stopped it,
+# that check was skipped: start the server now and run the settings part again.
+SET_TXT=$ALL_TXT
+if [ "$STOPPED_BY_US" -eq 1 ]; then
+  if restart_server; then
+    pass "your server was started again after the boot tests"
+    say ""
+    say "=== 3b. Settings again, with your server running"
+    before=$(ls "$ROOT"/tmp/test-results/test-all-*.txt 2>/dev/null | wc -l | tr -d ' ')
+    ./scripts/test-all.sh --only settings </dev/null >"$T/settings.out" 2>&1
+    if [ "$(ls "$ROOT"/tmp/test-results/test-all-*.txt | wc -l | tr -d ' ')" -gt "$before" ]; then
+      SET_TXT=$(ls -t "$ROOT"/tmp/test-results/test-all-*.txt | head -1)
+      sed -n '/^=== Summary/,/^Result:/p' "$SET_TXT" | sed '/^=== Summary/d; s/^/    /' | tee -a "$RESULT"
+    else
+      fail "the settings part ran again and saved its results" "$(tail -3 "$T/settings.out" | tr '\n' ' ')"
+    fi
+  else
+    fail "your server was started again after the boot tests"
+  fi
+fi
+
+# Every suite from the full run, and settings from the latest run of it.
+part_states=$( { sed -n '/^=== Summary/,/^$/p' "$ALL_TXT" | grep -v ' settings ';
+  sed -n '/^=== Summary/,/^$/p' "$SET_TXT" | grep ' settings '; } 2>/dev/null |
+  sed -nE 's/^[[:space:]]*(PASS|FAIL|SKIP)[[:space:]].*/\1/p' | sort -u | tr '\n' ' ')
+case "$part_states" in
+  *FAIL*) fail "scripts/test-all.sh: something failed (exit $ALL_RC)" "see $(rel "$ALL_TXT") and $(rel "$ALL_DIR")/" ;;
+  "PASS ") pass "scripts/test-all.sh: every part passed" ;;
+  *) skip "scripts/test-all.sh: nothing failed, but parts were skipped" "see $(rel "$ALL_TXT")" ;;
+esac
 
 # --- 4. Operator steps of wave C (read-only) ------------------------------------------
 
@@ -390,7 +421,7 @@ fi
 lines_of() {
   case "$1" in
     own) cat "$OWN" ;;
-    settings) sed -n '/^=== settings/,/^=== /p' "$ALL_TXT" 2>/dev/null ;;
+    settings) sed -n '/^=== settings/,/^=== /p' "$SET_TXT" 2>/dev/null ;;
     all) sed '/^=== Summary/,$d' "$ALL_TXT" 2>/dev/null ;;
     *) cat "$ALL_DIR/$1"-*.log 2>/dev/null ;;
   esac | grep -E '^[[:space:]]*(PASS|FAIL|SKIP)[[:space:]]' | sed 's/^[[:space:]]*//'
