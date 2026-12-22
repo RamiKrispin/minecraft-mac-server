@@ -2,6 +2,41 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
+## 0.0.3 - unreleased
+
+Save and recover: the world survives a new container, backups are taken by hand and every 6 hours, checked, and pruned, and a backup can be proven and put back as the live world.
+
+### Added
+
+- `make backup` (`scripts/backup.sh`): backs up the world and settings to `MC_BACKUP_DIR`. While the server runs it pauses world saving (`save-off`, `save-all flush`), copies, and turns saving on again, also after a failure, Control-C, or a killed script (ADR-007). The archive is written as `.partial`, read back, checked file by file against its manifest, and only then named `mcms-<time>-<label>.tar.gz` with a `.sha256` file. The manifest records the repository version, Git commit, the four version pins, the label, and the Mac role.
+- Backups leave out or blank the RCON password and files, `eula.txt`, `.env`, keys, and the server files the image downloads again. A backup is refused if the live RCON password appears anywhere else in it.
+- `make backup LABEL=<name>` names a backup. Labels other than `scheduled` and `manual`, such as `pre-upgrade-...`, are never pruned.
+- Retention (ADR-010): after each verified backup, keep the newest 48, the newest of each of the last 14 days, 8 weeks, and 6 months. Only this Mac's `scheduled` and `manual` backups are pruned, and only when the newer ones that stand in for them pass their checksum.
+- `make backups` lists the backups with their checksum result; `make backup-verify BACKUP=<file>` checks one file by file.
+- `make backup-schedule` (with `DRY_RUN=1`), `make backup-unschedule`, and `make backup-schedule-status` (ADR-008): a user LaunchAgent backs up every 6 hours with the label `scheduled`, only while the server is running (not while it is still starting). It logs to `runtime/logs/backup.log` and shows a macOS notification when a backup fails. It installs nothing if the backup folder check fails.
+- `make restore-test`: loads the newest backup (or `BACKUP=<file>`) in a separate server with no published port and only its own temporary folder, compares the running versions with the manifest, and can read a sign (`SIGN`, `SIGN_TEXT`). The live data folder is not touched.
+- `make restore BACKUP=<file>` (ADR-009): puts a backup back as the live world. It refuses while the server runs, verifies and unpacks next to the data folder first, then renames the current folder to `<folder>.before-restore-<time>` and never deletes it. It refuses a backup made with other versions unless `ALLOW_VERSION_CHANGE=1`, and always refuses one from a newer Minecraft.
+- Preflight: `MC_BACKUP_DIR` is required. It fails when the folder is missing (it is never created), on a drive that is not connected, not writable, inside or around the data folder, or with less free space than 3 times the last backup. A backup folder on the same disk as the world is a warning on a development Mac and a failure on a host Mac. `make backup` runs the same checks.
+- Docker log rotation for the server container (json-file, 10 MB, 5 files).
+- Docs: backups, the schedule, recovery from a backup, the backup required before each server or plugin upgrade, rolling back an upgrade with the `pre-upgrade` backup, and troubleshooting for each.
+- Tests: `scripts/test-backup.sh`, `scripts/test-restore.sh`, `scripts/test-backup-schedule.sh`, `scripts/test-rollback.sh` (a rollback rehearsal from a newer Paper build on a disposable copy), `scripts/test-all.sh` (every suite plus the real settings), and the release gate `scripts/test-v0.0.3.sh` with AT-02 and the acceptance table.
+
+### Changed
+
+- `MC_BACKUP_DIR` must be set in `.env` and the folder must exist before `make up`, because preflight now checks it. On a development Mac, `mkdir -p ./runtime/backups` and `MC_BACKUP_DIR=./runtime/backups` are enough.
+- `scripts/test-v0.0.2.sh` tests its own checkout, and reports SKIP instead of FAIL when its lifecycle part was only skipped because the server was running.
+
+### Known limits
+
+- The host Mac has no off-device backup folder yet (external drive or NAS). Until it has one, a disk failure on the Mac loses the world and its backups together.
+- `pre-upgrade` backups are never pruned, so delete old ones by hand once a newer upgrade has its own and it passed `make restore-test`.
+- A scheduled backup needs the Mac awake and the server running. A run missed while the Mac sleeps happens once at wake.
+- The rollback rehearsal simulates an upgrade with a newer Paper build of the same Minecraft version, on a copy. No real upgrade has been rolled back yet.
+
+### Not run
+
+- A real host Mac and `shellcheck`.
+
 ## 0.0.2 - 2026-12-08
 
 First server boot: start Paper with a disposable world on the Mac's loopback address, stop it cleanly, and see when it is ready. Host power settings and recovery after a power outage.
