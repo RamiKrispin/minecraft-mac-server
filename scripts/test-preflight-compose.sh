@@ -51,7 +51,9 @@ compose_pid=$!
 
 # --- The setting, with the real preflight on this Mac ------------------------
 
-[ "$(cat VERSION)" = 0.0.3 ] && pass "Release is 0.0.3" || fail "Release is 0.0.3"
+# MC_BACKUP_DIR is required from 0.0.3, so later releases keep these checks.
+[ "$(printf '0.0.3\n%s\n' "$(cat VERSION)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 0.0.3 ] &&
+  pass "Release is 0.0.3 or later" || fail "Release is 0.0.3 or later"
 
 COPY="$T/copy"
 mkdir -p "$COPY/scripts/lib" "$COPY/config"
