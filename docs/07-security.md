@@ -41,11 +41,11 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 
 - Tailscale or LAN-only networking; no public port forwarding by default.
 - MFA for the identity provider used with Tailscale.
-- Minecraft whitelist enabled.
-- Minimal operator list; do not grant `op` casually.
+- Minecraft whitelist enabled and enforced. See [Who can join](#who-can-join).
+- Minimal operator list; do not grant `op` casually. Nobody is an operator by default.
 - Java `online-mode=true`.
 - RCON used only inside the container, for clean stops and backups. The image generates a new random password at every start; none is stored in `.env` or Compose, and `docker inspect` shows none. Scripts reach RCON only through `docker exec ... rcon-cli`. Never publish port 25575 on the Mac.
-- The start gate (`make up`) refuses to start when the container would publish any port other than TCP 25565 on the bind address, run an image or version other than the pins, or when a Compose override or a pin override is in play.
+- The start gate (`make up`) refuses to start when the container would publish any port other than TCP 25565 on the bind address, run an image or version other than the pins, have online mode, the allowlist, or its enforcement off, or when a Compose override or a pin override is in play.
 - A missing data folder never becomes an empty world: only `make data-init`, run by the operator, creates one.
 - `.env` readable only by you (mode 600). Preflight checks it.
 - macOS firewall enabled.
@@ -54,6 +54,29 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 - Official sources for Paper, Geyser, Floodgate, and plugins.
 - Secrets excluded through `.gitignore` and scanning.
 - Weekly or risk-based update review.
+
+## Who can join
+
+Three settings decide who gets in, and all three must be on:
+
+| Setting | In `server.properties` | In Compose | What it does |
+|---|---|---|---|
+| Online mode | `online-mode` | `ONLINE_MODE` | Minecraft's account service confirms who the player is |
+| Allowlist | `white-list` | `ENABLE_WHITELIST` | Only accounts on the list can join |
+| Enforcement | `enforce-whitelist` | `ENFORCE_WHITELIST` | A player who is no longer on the list is disconnected when the server reloads the list |
+
+The allowlist is only as good as online mode. Without the account check, anyone who can reach the port could use an approved player's name.
+
+From 0.1.0 the start gate checks them twice:
+
+1. **Before the start.** `make up` creates the container and refuses it, without starting it, unless all three are `TRUE` in Compose's settings for it.
+2. **After the start.** `make up` reads the three values from the running server's `server.properties`, which is what the server really uses.
+
+`make health` checks online mode and the allowlist again whenever you run it. Neither command turns a setting back on. If one reports a problem, run `make stop`, then find out what changed.
+
+Change the list only with the `make player-*` and `make op-*` commands ([operations](08-operations.md#players-and-the-allowlist)). They accept only valid Java names, so no other text reaches the server console. Do not set `WHITELIST` or `OPS` for the image: it would then change the same lists at every start ([ADR-012](../DECISIONS.md)).
+
+Restoring a backup brings back the allowlist and operators of that time. Review them with `make players` after every restore.
 
 ## Where the RCON password lives
 

@@ -29,8 +29,9 @@ This repository is the single source of truth for building and operating a priva
 8. [Security](docs/07-security.md)
 9. [Operations](docs/08-operations.md)
 10. [Troubleshooting](docs/09-troubleshooting.md)
-11. [Implementation roadmap](ai/IMPLEMENTATION_PLAN.md)
-12. [Instructions for coding agents](AGENTS.md)
+11. [Maintenance](docs/10-maintenance.md)
+12. [Implementation roadmap](ai/IMPLEMENTATION_PLAN.md)
+13. [Instructions for coding agents](AGENTS.md)
 
 ## Repository layout
 
