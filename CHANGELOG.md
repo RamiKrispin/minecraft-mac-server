@@ -2,7 +2,7 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
-## 0.0.3 - unreleased
+## 0.0.3 - 2026-12-22
 
 Save and recover: the world survives a new container, backups are taken by hand and every 6 hours, checked, and pruned, and a backup can be proven and put back as the live world.
 
