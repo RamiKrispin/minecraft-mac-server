@@ -294,7 +294,7 @@ Roll back when the server does not start, the world does not load, players canno
 4. Run `make up`, then compare the versions it prints with `make versions`, join once, and check the allowlist.
 5. Write down what failed. Play since the upgrade is lost from the live world; tell the players.
 
-`make restore` exists from release 0.0.3. To go back to an older release, run step 3 before step 2.
+`make backup` and `make restore` exist from release 0.0.3, so a rollback goes back to release 0.0.3 or later. Check out the previous release before `make restore`: with the newer pins still in place, `make restore` refuses the older backup.
 
 Keep the `pre-upgrade` backup until the next upgrade has its own and that one has passed `make restore-test`.
 
