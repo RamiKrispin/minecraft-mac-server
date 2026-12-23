@@ -241,8 +241,9 @@ ready() {
 NAME="valid setup"
 ready
 preflight
-expect 0 "Required settings for release 0.0.3: all 6 present"
-expect 0 "Minecraft host preflight, release 0.0.3"
+RELEASE=$(head -1 "$SOURCE_ROOT/VERSION")
+expect 0 "Required settings for release $RELEASE: all 6 present"
+expect 0 "Minecraft host preflight, release $RELEASE"
 
 NAME="missing .env"
 ready
@@ -282,6 +283,13 @@ env_case "127.0.0.2 is not accepted" 1 "is not 127.0.0.1" MC_BIND_ADDRESS 127.0.
 env_case "IPv6 loopback is not accepted" 1 "is not 127.0.0.1" MC_BIND_ADDRESS ::1
 env_case "localhost is not accepted" 1 "is not 127.0.0.1" MC_BIND_ADDRESS localhost
 env_case "127.0.0.1 is accepted" 0 "loopback (127.0.0.1)" MC_BIND_ADDRESS 127.0.0.1
+
+NAME="LAN address is refused in 0.1.0"
+ready
+set_release 0.1.0
+set_env MC_BIND_ADDRESS 192.0.2.10
+preflight
+expect 1 "is not 127.0.0.1"
 
 NAME="LAN address warns from 0.2.0"
 ready

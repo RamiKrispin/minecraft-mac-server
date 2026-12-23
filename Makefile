@@ -12,6 +12,7 @@
 
 # "config" and "versions" must be phony: config/ is also a directory.
 .PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
+.PHONY: health
 
 VERSIONS_FILE := config/versions.env
 
@@ -27,6 +28,7 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make health     Read-only check of the running server and its backups (PASS, WARN, or FAIL)"
 	@echo "  make backup     Back up the world and settings to MC_BACKUP_DIR, check it, prune old ones"
 	@echo "                  'make backup LABEL=pre-upgrade-v0.0.4' names one that is never pruned"
 	@echo "  make backups    List the backups, their versions, and whether they are intact"
@@ -92,6 +94,10 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Health (scripts/healthcheck.sh). Read-only, and only when you run it (ADR-011).
+health:
+	@./scripts/healthcheck.sh
 
 # Backups (scripts/backup.sh). The server may be running or stopped.
 .PHONY: backup backups backup-verify
