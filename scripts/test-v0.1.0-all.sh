@@ -26,6 +26,10 @@
 #   suites       scripts/test-all.sh: preflight-compose, v0.0.2, restore, backup,
 #                schedule. With --no-boot only preflight-compose and schedule,
 #                because gate-health already ran the no-server parts of the rest
+#   persistence  scripts/test-persistence.sh (AT-02): the world survives a new
+#                container. Not with --no-boot
+#   rollback     scripts/test-rollback.sh: a newer Paper build and the way back.
+#                Not with --no-boot. Needs the internet
 #   (your server starts again here)
 #
 # Where a part runs: in this checkout once its branch is merged here, before that
@@ -318,7 +322,7 @@ run_part() {
     status=FAIL detail="ended without a summary (exit $rc)"
   elif [ "$f" -gt 0 ]; then
     status=FAIL detail="$counts"
-  elif [ "$rc" -ne 0 ] && ! grep -q '^Result: INCOMPLETE' "$log"; then
+  elif [ "$rc" -ne 0 ] && ! grep -Eq '^Result: (INCOMPLETE|SKIP)' "$log"; then
     status=FAIL detail="$counts, but exit $rc"
   else
     status=PASS detail="$counts"
@@ -489,6 +493,8 @@ if [ "$BOOT" -eq 1 ] && server_running; then
 fi
 if [ "$BOOT" -eq 1 ]; then
   run_part suites gate-health test-all.sh --only preflight-compose,v0.0.2,restore,backup,schedule
+  run_part persistence gate-health test-persistence.sh
+  run_part rollback gate-health test-rollback.sh
 else
   run_part suites gate-health test-all.sh --no-boot --only preflight-compose,schedule
 fi
