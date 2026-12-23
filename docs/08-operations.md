@@ -21,14 +21,88 @@ Run every command from the repository root. The last column is the release that 
 | `make restore BACKUP=<file>` | Puts a backup back as the live world. Keeps the current data folder | 0.0.3 |
 | `make backup-schedule`, `make backup-unschedule` | Installs or removes the backup every 6 hours | 0.0.3 |
 | `make backup-schedule-status` | Shows whether the schedule is installed and the last scheduled result. Read-only | 0.0.3 |
+| `make players` | Lists the allowlist, the operators, and who is online. Read-only | 0.1.0 |
+| `make player-add NAME=<name>` | Adds a Java account to the allowlist and confirms it | 0.1.0 |
+| `make player-remove NAME=<name>` | Removes an account from the allowlist, with its operator rights | 0.1.0 |
+| `make op-add NAME=<name>`, `make op-remove NAME=<name>` | Grants or removes operator rights | 0.1.0 |
+| `make health` | Checks the running server, one line per check. Read-only | 0.1.0 |
 | `make update` | Upgrade with a backup first | later |
+
+## From a fresh clone to the first join
+
+Do these steps in order on a new Mac. To bring an existing world, stop after step 6 and follow [Recover from a backup](#recover-from-a-backup) instead of creating a new world. Keep any other server that runs that world stopped.
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. In its Settings, under Resources, set the memory limit you will record as `DOCKER_VM_MEMORY` (8 GB is the starting value).
+2. Clone the repository and open its folder:
+
+   ```bash
+   git clone <repository-url> minecraft-mac-server
+   ```
+
+   ```bash
+   cd minecraft-mac-server
+   ```
+
+3. Create your settings file and make it readable only by you:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   ```bash
+   chmod 600 .env
+   ```
+
+4. Edit `.env`. Each setting is explained in the file. Keep `MC_BIND_ADDRESS=127.0.0.1`. Set `MC_BACKUP_DIR` and create that folder; see [Choose where backups go](#choose-where-backups-go). Read the [Minecraft EULA](https://www.minecraft.net/eula) and set `MINECRAFT_EULA=TRUE` only if you accept it.
+5. Create the profile of this Mac, then enter `development` or `host` in its "Mac role" row, in `config/site-profile.md`:
+
+   ```bash
+   make profile
+   ```
+
+6. Check the Mac and the settings, and fix every failure it reports:
+
+   ```bash
+   make preflight
+   ```
+
+7. Create the world, once. See [First run](#first-run) for what this does:
+
+   ```bash
+   make data-init
+   ```
+
+8. Start the server and wait for "ready":
+
+   ```bash
+   make up
+   ```
+
+9. Add your own Java account to the allowlist. Nobody can join before this step, not even you:
+
+   ```bash
+   make player-add NAME=<your-java-name>
+   ```
+
+10. Check the server:
+
+    ```bash
+    make health
+    ```
+
+11. Join from the game on this Mac. See [Join from Java Edition on this Mac](05-player-clients.md#join-from-java-edition-on-this-mac).
+12. Take a first backup, then turn on the [scheduled backups](#scheduled-backups):
+
+    ```bash
+    make backup
+    ```
 
 ## First run
 
 Do this once per Mac, and only on a Mac that has no world yet.
 
-1. Run `make preflight` and fix every failure it reports.
-2. Read the Minecraft EULA at https://www.minecraft.net/eula. If you accept it, set `MINECRAFT_EULA=TRUE` in `.env` yourself. Nothing in this repository sets it for you.
+1. Read the Minecraft EULA at https://www.minecraft.net/eula. If you accept it, set `MINECRAFT_EULA=TRUE` in `.env` yourself. Nothing in this repository sets it for you.
+2. Run `make preflight` and fix every failure it reports.
 3. Run `make data-init`. It creates the folder named by `MC_DATA_DIR` if needed, starts Paper through the same checks as `make up`, waits for the world to be saved, and stops the server. Expect the first run to take a few minutes while Paper generates the world.
 4. Run `make up` and wait for "ready".
 
@@ -74,6 +148,85 @@ make inspect
 
 Reports the configured data folder and world name, whether the folder is missing or unreadable, whether the saved world is present, and whether the server is running and healthy, and on which address. It changes no file and starts nothing, so it is safe to run at any time, including when `make up` has refused.
 
+## Players and the allowlist
+
+Only accounts on the allowlist can join. The list starts empty. It is kept in the server's data folder, not in `.env` or Git, so every backup includes it ([ADR-012](../DECISIONS.md)).
+
+Changing the list needs a running server. Use the commands below and do not edit `whitelist.json` or `ops.json` by hand.
+
+### See who can join
+
+```bash
+make players
+```
+
+Lists the allowlist, the operators, and who is online. When the server is stopped, it still shows both lists, without who is online.
+
+### Add a player
+
+Use the player's Minecraft: Java Edition name, not their email address or Xbox gamertag. For yourself, it is the name the launcher shows for your account.
+
+```bash
+make player-add NAME=<name>
+```
+
+The command adds the account and reads the list back to confirm. It fails when no Java account has that name or when the server is stopped. A Java name has 3 to 16 letters, digits, or underscores. Anything else is refused.
+
+The list stores the account's ID next to the name, so a player who later changes their name stays on the list.
+
+### Remove a player
+
+```bash
+make player-remove NAME=<name>
+```
+
+The command removes the account and confirms it. It also removes operator rights if the player had them, and disconnects the player if they are online. Run `make players` afterwards if you want to see the result yourself.
+
+Restoring a backup also restores the allowlist and the operators from that time. After `make restore` and `make up`, run `make players` and remove anyone who should no longer have access.
+
+### Operators
+
+Nobody is an operator by default, and you do not need to be one to play. All the commands in this repository work without it. An operator can, from inside the game:
+
+- Change the world, the game mode, and the rules, and give items to anyone.
+- Kick and ban players, and change the allowlist.
+- Make other players operators.
+- Stop the server.
+
+Grant it only to someone you would trust with the whole world, and remove it when it is no longer needed. The player must already be on the allowlist.
+
+```bash
+make op-add NAME=<name>
+```
+
+```bash
+make op-remove NAME=<name>
+```
+
+`make op-remove` keeps the player on the allowlist.
+
+## Check the server's health
+
+```bash
+make health
+```
+
+Prints one line per check with `PASS`, `WARN`, or `FAIL`. It changes nothing, so run it at any time, for example before play. It exits with an error if any check fails.
+
+| Check | What a problem means |
+|---|---|
+| Container running and healthy | The server is stopped, still starting, or stuck. Run `make up`, or read `make logs` |
+| Running versions match the pins | The server is not the tested set of versions |
+| Ports | The game port must be published on `127.0.0.1` only, and RCON (25575) not at all. On a failure, run `make stop` first, then find the cause |
+| Online mode and allowlist | One of them is off, so the wrong people could join. Run `make stop` first, then find the cause |
+| Tick rate | 20 is normal. Below 18 is a warning and below 15 a failure: the server is too slow |
+| Free disk space | The disk is filling up |
+| Newest backup: age and checksum | With the schedule installed, more than 7 hours old is a warning |
+| Last scheduled backup | The last run failed. See [A scheduled backup failed](09-troubleshooting.md#a-scheduled-backup-failed) |
+| Unexpected restarts | The server crashed and came back. Read `make logs` |
+
+In 0.1.0 nothing runs this check for you ([ADR-011](../DECISIONS.md)). A scheduled run with notifications comes in 0.2.0. The [maintenance checklists](10-maintenance.md) say when to run it.
+
 ## Host power settings
 
 A Mac that hosts the server must not sleep and must restart by itself after a power failure. Preflight reports both settings on every Mac. On a Mac the profile marks as `host`, wrong settings fail preflight. On a development Mac they are only a warning.
@@ -96,7 +249,7 @@ The Mac keeps FileVault on and does not sign in by itself ([ADR-006](../DECISION
 1. Power returns. With `autorestart` on, the Mac starts by itself and waits at the unlock screen.
 2. Unlock the Mac: type the password and sign in.
 3. Docker Desktop starts at sign-in, and the container comes back by itself because the server uses `restart: unless-stopped`. Type nothing else.
-4. After a minute or two, run `make inspect`. It should show the world present and the server running and healthy. Run `make logs` if it does not.
+4. After a minute or two, run `make inspect`. It should show the world present and the server running and healthy. Run `make logs` if it does not. Then run `make health`.
 
 What to check afterwards:
 
@@ -298,40 +451,9 @@ Roll back when the server does not start, the world does not load, players canno
 
 Keep the `pre-upgrade` backup until the next upgrade has its own and that one has passed `make restore-test`.
 
-## Operational checklist
+## Maintenance checklists
 
-### Daily or before play
-
-- Server health is green.
-- Recent backup succeeded: `make backups` shows one from the last few hours of play, with a good checksum.
-- Disk has sufficient free space.
-- No unexpected users or authentication failures in logs.
-
-### Weekly
-
-- Review Paper, Geyser, Floodgate, container, and plugin updates.
-- Review Tailscale devices and users.
-- Check world and backup sizes.
-- Restart during a planned window if required.
-
-### Monthly
-
-- Run `make restore-test`. It loads the newest backup in a temporary server.
-- Check the size of the backup folder and remove old `.before-restore-` folders you no longer need.
-- Review Mac security updates and FileVault status.
-- Remove stale whitelist entries and Tailscale devices.
-
-## Monitoring targets
-
-- Process/container running.
-- Minecraft query or health-check success.
-- Tick performance and lag warnings.
-- Heap memory and host memory pressure.
-- Disk free space.
-- Backup age and backup failure.
-- Repeated failed logins.
-
-Avoid building a full Prometheus/Grafana stack in phase one unless the operator wants it. Useful monitoring beats impressive monitoring.
+The checks before play, every week, and every month are in [Maintenance](10-maintenance.md).
 
 ## Graceful shutdown
 

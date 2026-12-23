@@ -26,8 +26,8 @@ Check the configuration with `make config`. It prints nothing but the verdict, w
 3. The data folder check: `make up` needs the saved world (see the data folder rule below); `make data-init` needs a missing or empty folder.
 4. Preflight must pass. It also fails when a version pin is overridden in `.env` or the shell.
 5. No other running container uses the data folder.
-6. The container is created without starting. Then the real container is inspected, not the printed configuration: its project, the pinned image by digest and `linux/arm64`, its own bridge network, not privileged, port bindings of exactly TCP 25565 on the configured bind address, exactly the data folder mounted on `/data`, Paper, Minecraft, and Java as pinned, the world name, and no RCON password.
-7. Only then does the container start. If a check fails, the container is removed before it ever ran, and the command exits with an error. After the start, `make up` waits until the server is healthy, checks the ports Docker really published and the versions the server reports, and prints `ready:`.
+6. The container is created without starting. Then the real container is inspected, not the printed configuration: its project, the pinned image by digest and `linux/arm64`, its own bridge network, not privileged, port bindings of exactly TCP 25565 on the configured bind address, exactly the data folder mounted on `/data`, Paper, Minecraft, and Java as pinned, the world name, online mode, the allowlist and its enforcement on, and no RCON password.
+7. Only then does the container start. If a check fails, the container is removed before it ever ran, and the command exits with an error. After the start, `make up` waits until the server is healthy, checks the ports Docker really published, the versions the server reports, and the online mode and allowlist settings in `server.properties`, and prints `ready:`.
 
 If the server is already running, `make up` checks the running container the same way and does not restart it.
 
