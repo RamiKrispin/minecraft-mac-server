@@ -1,5 +1,6 @@
 #!/bin/bash
-# AT-02: the world survives removing the container and creating a new one.
+# AT-02: the world survives removing the container and creating a new one, and so
+# does the allowlist, which is also in a new backup.
 #
 # Usage:
 #   scripts/test-persistence.sh              on 127.0.0.1:25565, which must be free
@@ -9,7 +10,8 @@
 # In a temporary copy of the repository with its own Compose project name and a
 # disposable world: place a sign, make stop, REMOVE the container, make up, and
 # read the sign again from the new container. The same check is part 2 of
-# scripts/test-v0.0.3.sh, which only passes for release 0.0.3.
+# scripts/test-v0.0.3.sh, which only passes for release 0.0.3. A made-up account
+# goes through the same steps on the allowlist.
 #
 # Your world, your backup folder, and your settings are never touched. Only the
 # line MINECRAFT_EULA=TRUE is read from your .env.
@@ -22,7 +24,7 @@
 set -u
 export LC_ALL=C
 
-usage() { sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '5,8p' "$0" | sed 's/^# \{0,1\}//'; }
 
 PORT=25565
 while [ $# -gt 0 ]; do
@@ -151,8 +153,14 @@ mkdir -p "$WORK/config" "$WORK/scripts/lib" "$WORK/runtime/backups" &&
   finish
 }
 sed "s/^name: .*/name: $PROJECT/" compose.yaml >"$WORK/compose.yaml"
-# Preflight has its own tests; here it always passes.
-printf '#!/bin/bash\necho "stand-in preflight"\n' >"$WORK/scripts/preflight.sh"
+# Preflight has its own tests. Here it always passes when the start gate runs it,
+# and is the real one when backup.sh reads the Mac role.
+mv "$WORK/scripts/preflight.sh" "$WORK/scripts/preflight-real.sh"
+cat >"$WORK/scripts/preflight.sh" <<'STUB'
+#!/bin/bash
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then echo "stand-in preflight"; exit 0; fi
+. "$(dirname "${BASH_SOURCE[0]}")/preflight-real.sh"
+STUB
 chmod +x "$WORK/scripts/"*.sh
 sed -e 's|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|' -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
   -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$WORK/.env"
@@ -172,8 +180,12 @@ note "Temporary copy, project $PROJECT. A first boot downloads the server files.
 
 mk data-init
 expect "make a disposable world (make data-init)" 0 'data-init: done' || finish
+# A made-up account the server already knows, so it needs no lookup.
+printf '[{"name":"McmsTestOne","uuid":"11111111-1111-4111-8111-111111111111","expiresOn":"2099-01-01 00:00:00 +0000"}]\n' >"$WORK/runtime/data/usercache.json"
 mk up
 expect "start it (make up)" 0 '^ready:' || finish
+mk player-add NAME=McmsTestOne
+expect "a player is added to the allowlist" 0 'McmsTestOne is on the allowlist'
 c1=$(cid)
 rcon "forceload add 5 5" >/dev/null
 sleep 3
@@ -194,6 +206,12 @@ check $? "it is a different container"
 out=$(read_sign)
 printf '%s' "$out" | grep -qF "$SIGN"
 check $? "the sign is still there" "The server answered: $out"
+mk players
+expect "the player is still on the allowlist of the new container" 0 '^  McmsTestOne$'
+mk backup LABEL=allowlist-test
+BK=$(ls -t "$WORK"/runtime/backups/mcms-*-allowlist-test.tar.gz 2>/dev/null | head -1)
+[ "$RC" -eq 0 ] && [ -n "$BK" ] && tar -xOzf "$BK" 2>/dev/null '*whitelist.json' | grep -q '"McmsTestOne"'
+check $? "the player is on the allowlist inside a new backup" "make backup: exit $RC"
 mk stop
 expect "the new container stops cleanly" 0 'stopped: the world was saved'
 
