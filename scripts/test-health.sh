@@ -77,6 +77,10 @@ unexpected() { echo "docker $*" >>"$F/unexpected"; exit 1; }
 case "$1" in
   info) ! has docker-down; exit ;;
   compose)
+    # The scripts name the settings file: docker compose --env-file FILE ...
+    [ "${2:-}" = --env-file ] && [ -f "${3:-}" ] || { echo "no settings file" >&2; exit 1; }
+    shift 3
+    set -- compose "$@"
     if has compose-invalid; then echo "required variable is missing" >&2; exit 1; fi
     case "$*" in
       "compose config") cat "$F/config" ;;
@@ -171,15 +175,17 @@ PLIST
 new_case() {
   CASE=$((CASE + 1))
   WORK="$T/case-$CASE/repo"
+  # The settings folder of this case. Exported, so nothing here reads yours.
+  export MC_CONFIG_DIR="$T/case-$CASE/settings"
   FAKE="$T/case-$CASE/fake"
   AGENTS="$T/case-$CASE/agents"
   DATA="$WORK/runtime/data"
   DEST="$WORK/runtime/backups"
   LOG="$WORK/runtime/logs/backup.log"
-  mkdir -p "$T/case-$CASE" "$FAKE" && cp -R "$BASE" "$WORK" || exit 1
+  mkdir -p "$T/case-$CASE" "$FAKE" "$MC_CONFIG_DIR" && cp -R "$BASE" "$WORK" || exit 1
   mkdir -p "$DATA/world" "$DEST" "${LOG%/*}" || exit 1
   printf 'level\n' >"$DATA/world/level.dat"
-  printf 'MC_DATA_DIR=./runtime/data\nMC_BACKUP_DIR=./runtime/backups\nTAILSCALE_NAME=%s\n' "$SENTINEL" >"$WORK/.env"
+  printf 'MC_DATA_DIR=./runtime/data\nMC_BACKUP_DIR=./runtime/backups\nTAILSCALE_NAME=%s\n' "$SENTINEL" >"$MC_CONFIG_DIR/.env"
   cat >"$FAKE/config" <<CONFIG
 name: minecraft-mac-server
 services:
@@ -395,7 +401,7 @@ expect "The log was just rotated" OK 'Last scheduled backup worked'
 say ""
 say "Configuration"
 good
-mv "$WORK/.env" "$WORK/.env.gone"
+mv "$MC_CONFIG_DIR/.env" "$MC_CONFIG_DIR/.env.gone"
 expect "No .env" FAILS 'The configuration does not resolve'
 good
 touch "$FAKE/compose-invalid"

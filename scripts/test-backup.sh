@@ -51,6 +51,14 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/backup-test.XXXXXX") || exit 1
 WORK="$T/repo"
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/data"
 DEST="$WORK/runtime/backups"
 SHIMS="$T/shims"
@@ -80,7 +88,7 @@ check() { if [ "$1" -eq 0 ]; then pass "$2"; else fail "$2" "${3:-}"; fi; }
 
 cleanup() {
   if [ -d "$WORK" ]; then
-    (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+    (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   for m in full small readonly; do
     [ ! -d "$T/mnt-$m" ] || hdiutil detach -force "$T/mnt-$m" >/dev/null 2>&1
@@ -111,14 +119,14 @@ expect() { # expect NAME WANT_RC PATTERN
 }
 
 set_env() {
-  local tmp="$WORK/.env.tmp"
-  grep -v "^$1=" "$WORK/.env" >"$tmp"
+  local tmp="$SETTINGS/.env.tmp"
+  grep -v "^$1=" "$SETTINGS/.env" >"$tmp"
   printf '%s=%s\n' "$1" "$2" >>"$tmp"
-  mv "$tmp" "$WORK/.env"
-  chmod 600 "$WORK/.env"
+  mv "$tmp" "$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
 }
 
-set_role() { printf '| Mac role | %s |\n' "$1" >"$WORK/config/site-profile.md"; }
+set_role() { printf '| Mac role | %s |\n' "$1" >"$SETTINGS/site-profile.md"; }
 
 tree_sum() { (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40; }
 newest() { find "$DEST" -maxdepth 1 -name 'mcms-*.tar.gz' -print | sort | tail -1; }
@@ -130,7 +138,8 @@ test_container() { docker ps -a -q --no-trunc --filter "label=com.docker.compose
 no_leftovers() {
   [ -z "$(find "$1" -maxdepth 1 -name '*.partial' -print 2>/dev/null)" ] &&
     [ -z "$(find "$1" -maxdepth 1 -name '.mcms-write-test*' -print 2>/dev/null)" ] &&
-    [ -z "$(find "$WORK/runtime" -maxdepth 1 \( -name '.backup-staging.*' -o -name '.backup-verify.*' -o -name '.backup-lock' \) -print)" ]
+    [ -z "$(find "$WORK/runtime" -maxdepth 1 \( -name '.backup-staging.*' -o -name '.backup-verify.*' \) -print)" ] &&
+    [ ! -e "$SETTINGS/.backup-lock" ]
 }
 
 # A data folder like a real one, with a secret planted everywhere one could be.
@@ -198,7 +207,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then echo "stand-in preflight"; exit 0; fi
 . "$(dirname "${BASH_SOURCE[0]}")/preflight-real.sh"
 STUB
 chmod +x "$WORK/scripts/"*.sh
-cp "$ROOT/.env.example" "$WORK/.env"
+cp "$ROOT/.env.example" "$SETTINGS/.env"
 set_env MC_DATA_DIR ./runtime/data
 set_env MC_HEAP_SIZE 2G
 set_role development
@@ -344,16 +353,16 @@ expect "An empty level.dat: nothing is backed up" 1 'No usable saved world'
 [ "$(count_in "$DEST" '*')" = "$n" ]
 check $? "  ... and the older backup is still there"
 mv "$T/level.dat" "$DATA/world/level.dat"
-mkdir "$WORK/runtime/.backup-lock"
-printf '%s\n' "$$" >"$WORK/runtime/.backup-lock/pid"
+mkdir "$SETTINGS/.backup-lock"
+printf '%s\n' "$$" >"$SETTINGS/.backup-lock/pid"
 bk backup
 expect "A second backup at the same time is refused" 1 'Another backup is running'
-[ -f "$WORK/runtime/.backup-lock/pid" ]
+[ -f "$SETTINGS/.backup-lock/pid" ]
 check $? "  ... and does not remove the first one's lock"
 (exit 0) &
 dead=$!
 wait "$dead"
-printf '%s\n' "$dead" >"$WORK/runtime/.backup-lock/pid"
+printf '%s\n' "$dead" >"$SETTINGS/.backup-lock/pid"
 mkdir "$WORK/runtime/.backup-staging.abcdef"
 sleep 1
 bk backup
@@ -560,7 +569,7 @@ say ""
 say "While a server runs (disposable world)"
 eula_accepted() {
   local f
-  for f in "$ROOT/.env" "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../.env"; do
+  for f in "$REAL_ENV" "$ROOT/.env" "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../.env"; do
     [ -r "$f" ] || continue
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && return 0
   done
@@ -685,7 +694,7 @@ else
     sed -n 's/^password=//p' "$DATA/.rcon-cli.env" | tr -d '"' >>"$SECRET"
     (cd "$WORK" && make stop >/dev/null 2>&1)
   fi
-  (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+  (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 fi
 
 say ""

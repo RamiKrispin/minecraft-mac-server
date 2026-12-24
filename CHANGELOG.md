@@ -2,6 +2,18 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
+## 0.1.0 - unreleased
+
+### Changed
+
+- **Your settings move out of the repository** (ADR-013). `.env` and `site-profile.md` are read from `~/.config/minecraft-mac-server/`, or from `MC_CONFIG_DIR`. Coming from 0.0.3, run `make settings-migrate` once after updating (`DRY_RUN=1` shows it first). It copies, overwrites nothing, and deletes nothing. Until then `make up` refuses to start and scheduled backups fail with a notification.
+- The backup lock moved to the settings folder, because every checkout now shares the same settings.
+
+### Added
+
+- `make settings`: shows the settings folder and creates a missing `.env` from the example.
+- `scripts/test-settings.sh`: tests for the settings folder, the migration, and a scan for personal data in the tracked files.
+
 ## 0.0.3 - 2026-12-22
 
 Save and recover: the world survives a new container, backups are taken by hand and every 6 hours, checked, and pruned, and a backup can be proven and put back as the live world.

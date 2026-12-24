@@ -52,7 +52,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 REPO="$T/repo"
-PROFILE="$REPO/config/site-profile.md"
+# The default settings folder of the test user, whose home is $T/home.
+SET="$T/home/.config/minecraft-mac-server"
+PROFILE="$SET/site-profile.md"
 SECRET=test-only-sentinel-value
 PASSED=0          # assertions
 FAILED=0
@@ -104,15 +106,16 @@ EOF
 # A fresh repository copy with a valid .env and no profile.
 reset_repo() {
   rm -rf "$REPO"
-  rm -rf "$T/backups"
-  mkdir -p "$REPO/scripts/lib" "$REPO/config" "$T/home" "$T/tmp" "$T/backups" "$MOUNTS"
+  rm -rf "$T/backups" "$T/home/.config"
+  mkdir -p "$REPO/scripts/lib" "$REPO/config" "$SET" "$T/tmp" "$T/backups" "$MOUNTS"
   cp "$SOURCE_ROOT/scripts/preflight.sh" "$SOURCE_ROOT/scripts/host-power.sh" "$REPO/scripts/"
+  cp "$SOURCE_ROOT/scripts/lib/settings.sh" "$REPO/scripts/lib/"
   cat "$SOURCE_ROOT/scripts/lib/backup-dest.sh" "$T/dest-hooks.sh" >"$REPO/scripts/lib/backup-dest.sh"
   cp "$SOURCE_ROOT/.env.example" "$SOURCE_ROOT/.gitignore" "$SOURCE_ROOT/VERSION" "$REPO/"
   cp "$SOURCE_ROOT/config/site-profile.example.md" "$SOURCE_ROOT/config/versions.env" "$REPO/config/"
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$REPO" init -q || exit 1
-  cp "$REPO/.env.example" "$REPO/.env"
-  chmod 600 "$REPO/.env"
+  cp "$REPO/.env.example" "$SET/.env"
+  chmod 600 "$SET/.env"
   set_env MINECRAFT_EULA TRUE
   set_env MC_BACKUP_DIR "$T/backups"
 }
@@ -124,7 +127,7 @@ set_release() { printf '%s\n' "$1" >"$REPO/VERSION"; }
 # and .env, as if the release no longer listed it.
 drop_env_key() {
   local f
-  for f in "$REPO/.env.example" "$REPO/.env"; do
+  for f in "$REPO/.env.example" "$SET/.env"; do
     awk -v k="$1=" '
       { lines[NR] = $0 }
       END {
@@ -139,10 +142,10 @@ drop_env_key() {
 # set_env KEY VALUE
 set_env() {
   awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
-    "$REPO/.env" >"$T/env.new" && cp "$T/env.new" "$REPO/.env"
+    "$SET/.env" >"$T/env.new" && cp "$T/env.new" "$SET/.env"
 }
 
-remove_env() { grep -v "^$1=" "$REPO/.env" >"$T/env.new"; cp "$T/env.new" "$REPO/.env"; }
+remove_env() { grep -v "^$1=" "$SET/.env" >"$T/env.new"; cp "$T/env.new" "$SET/.env"; }
 
 # replace_row LABEL VALUE (raw cell text, without "|" or "&")
 replace_row() {
@@ -247,7 +250,7 @@ expect 0 "Minecraft host preflight, release $RELEASE"
 
 NAME="missing .env"
 ready
-rm "$REPO/.env"
+rm "$SET/.env"
 preflight
 expect 1 ".env not found"
 
@@ -546,7 +549,7 @@ expect 0 yes
 NAME="missing profile: default run reports and writes nothing"
 reset_repo
 preflight
-expect 1 "config/site-profile.md not found"
+expect 1 "site-profile.md not found"
 check [ ! -e "$PROFILE" ]
 check [ ! -e "$REPO/runtime" ]
 
@@ -594,7 +597,7 @@ preflight STUB_MACOS=16.0 -- --write-profile
 expect 0 "Profile updated: 1 detected row(s)"
 check [ "$(diff "$T/before" "$PROFILE" | grep -c '^>')" -eq 1 ]
 check grep -qF '| macOS version | 16.0 |' "$PROFILE"
-check cmp -s "$T/before" "$REPO"/runtime/profile-backups/site-profile-*.md
+check cmp -s "$T/before" "$SET"/profile-backups/site-profile-*.md
 
 NAME="unknown never replaces a known value"
 cp "$PROFILE" "$T/before"
@@ -618,7 +621,7 @@ malformed() {
   preflight STUB_MACOS=16.0 -- --write-profile
   expect 1 "the detected table is malformed"
   check cmp -s "$PROFILE" "$T/before"
-  check [ ! -e "$REPO/runtime/profile-backups/.new-profile"* ]
+  check [ ! -e "$SET/profile-backups/.new-profile"* ]
   preflight
   expect 1 "the detected table is malformed"
 }
@@ -656,7 +659,7 @@ expect 1 "The release could not be read"
 mode_case() { # mode_case MODE EXIT TEXT
   NAME="$1 mode 600 check: $2"
   ready
-  chmod "$2" "$REPO/.env"
+  chmod "$2" "$SET/.env"
   preflight
   expect "$3" "$4"
 }
@@ -681,25 +684,25 @@ lacks "=1"
 
 NAME="pin overridden in .env"
 ready
-printf 'MINECRAFT_VERSION=1.0\n' >>"$REPO/.env"
+printf 'MINECRAFT_VERSION=1.0\n' >>"$SET/.env"
 preflight
 expect 1 "FAIL  Version pin MINECRAFT_VERSION is set in .env"
 
 NAME="pin overridden in .env with export and spaces"
 ready
-printf '  export JAVA_MAJOR = 21\n' >>"$REPO/.env"
+printf '  export JAVA_MAJOR = 21\n' >>"$SET/.env"
 preflight
 expect 1 "Version pin JAVA_MAJOR is set in .env"
 
 NAME="pin overridden in the image setting"
 ready
-printf 'MINECRAFT_IMAGE:other\n' >>"$REPO/.env"
+printf 'MINECRAFT_IMAGE:other\n' >>"$SET/.env"
 preflight
 expect 1 "Version pin MINECRAFT_IMAGE is set in .env"
 
 NAME="a similar name is not an override"
 ready
-printf 'PAPER_BUILD_NOTE=x\n' >>"$REPO/.env"
+printf 'PAPER_BUILD_NOTE=x\n' >>"$SET/.env"
 preflight
 expect 0 "none overridden"
 
@@ -713,7 +716,7 @@ expect 1 "config/versions.env is missing or unreadable"
 
 NAME="an old RCON password in .env is a warning and is never shown"
 ready
-printf 'RCON_PASSWORD=%s\n' "$SECRET" >>"$REPO/.env"
+printf 'RCON_PASSWORD=%s\n' "$SECRET" >>"$SET/.env"
 preflight
 expect 0 "WARN  RCON_PASSWORD is still set in .env"
 expect 0 "Delete the line from .env"
@@ -727,7 +730,7 @@ lacks "Required setting RCON_PASSWORD"
 NAME="release without the RCON_PASSWORD key"
 ready
 drop_env_key RCON_PASSWORD
-check [ -z "$(grep -l "^RCON_PASSWORD=" "$REPO/.env.example" "$REPO/.env")" ]
+check [ -z "$(grep -l "^RCON_PASSWORD=" "$REPO/.env.example" "$SET/.env")" ]
 preflight
 expect 0 "all 6 present"
 lacks "RCON"
@@ -784,7 +787,7 @@ expect 0 "WARN  Sleep on AC power: unknown"
 
 # --- Profile backups: at most 10 (1.3) ------------------------------------------
 
-backup_dir="$REPO/runtime/profile-backups"
+backup_dir="$SET/profile-backups"
 # Regular files only: a symbolic link is never counted or removed.
 count_backups() { find "$backup_dir" -maxdepth 1 -type f -name 'site-profile-*.md' | grep -Ec '/site-profile-[0-9]{8}-[0-9]{6}-[0-9]+\.md$'; }
 

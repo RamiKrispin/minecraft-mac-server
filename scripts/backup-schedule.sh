@@ -73,6 +73,12 @@ write_plist() {
   local root path extra=""
   root=$(xml_escape "$SRV_ROOT")
   path=$(xml_escape "$(job_path)")
+  # launchd does not read your shell, so another settings folder is written down.
+  if [ -n "${MC_CONFIG_DIR:-}" ]; then
+    extra="
+		<key>MC_CONFIG_DIR</key>
+		<string>$(xml_escape "$SETTINGS_DIR")</string>"
+  fi
   # Test settings only: the real schedule never has them.
   if [ -n "${BACKUP_SCHEDULE_NOTIFY:-}" ]; then
     extra="$extra
@@ -125,6 +131,15 @@ plist_root() {
   prog=$(plutil -extract ProgramArguments.1 raw -o - "$BS_PLIST" 2>/dev/null) || return 0
   prog=${prog%/scripts/backup-schedule.sh}
   printf '%s' "$prog"
+}
+
+# The settings folder an installed LaunchAgent uses.
+plist_settings() {
+  local dir
+  # plutil prints its "no such key" message on standard output.
+  dir=$(plutil -extract EnvironmentVariables.MC_CONFIG_DIR raw -o - "$BS_PLIST" 2>/dev/null) ||
+    dir="$HOME/$SETTINGS_DEFAULT_REL"
+  printf '%s' "$dir"
 }
 
 # --- install ----------------------------------------------------------------
@@ -253,6 +268,9 @@ cmd_status() {
     other=$(plist_root)
     if [ "$other" = "$SRV_ROOT" ]; then
       pass "Installed for this checkout: $(show_path "$BS_PLIST")"
+      other=$(plist_settings)
+      [ "$other" = "$SETTINGS_DIR" ] ||
+        warn "It uses another settings folder: $(show_path "$other") ('make backup-schedule' changes it to $(settings_show))"
     else
       warn "Installed for another checkout: $(show_path "${other:-unknown}")"
     fi

@@ -36,6 +36,10 @@ mkdir -p "$ROOT/tmp/test-results" || exit 1
 # Under the repository (and so under /Users), which Docker Desktop shares.
 T=$(mktemp -d "$ROOT/tmp/compose-runtime-test.XXXXXX") || exit 1
 WORK="$T/repo"
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 
 PASSED=0
 FAILED=0
@@ -50,18 +54,18 @@ skip() { SKIPPED=$((SKIPPED + 1)); say "SKIP  $1"; [ -z "${2:-}" ] || say "     
 cleanup() {
   if [ -d "$WORK" ]; then
     (cd "$WORK" && COMPOSE_PROJECT_NAME=$TEST_PROJECT \
-      docker compose down --remove-orphans >/dev/null 2>&1)
+      docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   rm -rf "$T"
 }
 trap cleanup EXIT
 
 # compose ARGS...: docker compose in the copy, under the test project name.
-compose() { (cd "$WORK" && COMPOSE_PROJECT_NAME=$TEST_PROJECT docker compose "$@"); }
+compose() { (cd "$WORK" && COMPOSE_PROJECT_NAME=$TEST_PROJECT docker compose --env-file "$SETTINGS/.env" "$@"); }
 
 # The resolved configuration, for checks that read single keys. Never printed.
 # There is no password in it any more; the checks below prove that.
-resolved() { (cd "$WORK" && docker compose config 2>/dev/null); }
+resolved() { (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" config 2>/dev/null); }
 
 real_containers() {
   docker ps -a -q --filter "label=com.docker.compose.project=$REAL_PROJECT" 2>/dev/null | sort | tr '\n' ' '
@@ -72,14 +76,15 @@ say "Commit: $(git -C "$ROOT" rev-parse --short HEAD) on $(git -C "$ROOT" rev-pa
 say "Working tree changes included: $(git -C "$ROOT" status --porcelain -- compose.yaml compose.minecraft.yaml .env.example | wc -l | tr -d ' ') file(s)"
 say ""
 
-mkdir -p "$WORK/config" "$WORK/scripts"
+mkdir -p "$WORK/config" "$WORK/scripts/lib"
 cp "$ROOT/compose.yaml" "$ROOT/compose.minecraft.yaml" "$ROOT/Makefile" \
   "$ROOT/.env.example" "$ROOT/.gitignore" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
+cp "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
 # A throwaway .env from the example, with a test data folder.
-sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./data|" "$ROOT/.env.example" >"$WORK/.env"
-chmod 600 "$WORK/.env"
+sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./data|" "$ROOT/.env.example" >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
 
 # 1. .env.example no longer has an RCON password setting.
 if grep -Eq '^[[:space:]]*RCON_PASSWORD[[:space:]]*=' "$ROOT/.env.example"; then
@@ -129,7 +134,7 @@ else
 fi
 
 # 6. A shell LEVEL does not change the world name (it is not interpolated).
-lvl=$(cd "$WORK" && LEVEL=other docker compose config 2>/dev/null | sed -n 's/^[[:space:]]*LEVEL: //p')
+lvl=$(cd "$WORK" && LEVEL=other docker compose --env-file "$SETTINGS/.env" config 2>/dev/null | sed -n 's/^[[:space:]]*LEVEL: //p')
 if [ "$lvl" = "world" ]; then
   pass "LEVEL exported in the shell does not change the world name"
 else

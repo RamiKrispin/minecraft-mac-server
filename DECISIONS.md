@@ -95,3 +95,11 @@
 **Why:** Both files are already in every backup and move with the world. Player names stay out of Git and `.env`, and there is one source of truth.
 
 **Consequence:** Changing the list needs a running server. Never set `WHITELIST` or `OPS` for the image, because it would then change the same files at start.
+
+## ADR-013 — Personal settings live in ~/.config, outside the repository
+
+**Decision (2026-12-24):** `.env` and `site-profile.md` live in `~/.config/minecraft-mac-server/`. `MC_CONFIG_DIR` names another folder. A `.env` in the repository is never read. The repository ships only examples with placeholders.
+
+**Why:** The operator keeps the settings of every application under `~/.config`, and the repository is public: anyone can fork it, and no commit can carry someone's settings.
+
+**Consequence:** All checkouts and worktrees on a Mac share one set of settings, so the backup lock lives in that folder too. Settings of 0.0.3 or older are copied only by `make settings-migrate`, never silently, and the old files stay. The allowlist and operator list stay in the data folder (ADR-012), also outside Git, because the server rewrites them.

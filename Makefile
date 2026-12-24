@@ -1,7 +1,9 @@
 # Thin wrappers. Only up and data-init start the server, through the start gate
 # in scripts/server.sh.
 # restore-test starts only a separate private test server (scripts/restore-test.sh).
-# Only "profile" writes repository files (config/site-profile.md and its backup).
+# No target writes repository files. "settings", "settings-migrate", and "profile"
+# write this Mac's own files in the settings folder: ~/.config/minecraft-mac-server,
+# or MC_CONFIG_DIR (scripts/lib/settings.sh).
 # Only "backup-schedule" and "backup-unschedule" add or remove a per-user
 # LaunchAgent (~/Library/LaunchAgents), without sudo.
 # Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
@@ -12,14 +14,17 @@
 
 # "config" and "versions" must be phony: config/ is also a directory.
 .PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
-.PHONY: health
+.PHONY: health settings settings-migrate
 
 VERSIONS_FILE := config/versions.env
 
 help:
 	@echo "Targets:"
 	@echo "  make preflight  Check whether this Mac is ready (scripts/preflight.sh)"
-	@echo "  make profile    Write the detected rows of config/site-profile.md"
+	@echo "  make settings   Show the settings folder (~/.config/minecraft-mac-server, or MC_CONFIG_DIR) and create a missing .env in it"
+	@echo "  make settings-migrate  Copy the .env and profile of an older release from this checkout (FROM=<folder>: another one)"
+	@echo "                  'make settings-migrate DRY_RUN=1' shows what would be copied"
+	@echo "  make profile    Write the detected rows of site-profile.md in the settings folder"
 	@echo "  make test       Test preflight and host-power in temporary folders (results in tmp/test-results/)"
 	@echo "  make host-power Set sleep never and restart after power failure on a host Mac (sudo)"
 	@echo "                  'make host-power DRY_RUN=1' shows the change and applies nothing"
@@ -51,6 +56,12 @@ help:
 preflight:
 	@./scripts/preflight.sh
 
+settings:
+	@./scripts/settings.sh init
+
+settings-migrate:
+	@./scripts/settings.sh migrate $(if $(DRY_RUN),--dry-run) $(if $(FROM),--from "$(FROM)")
+
 profile:
 	@./scripts/preflight.sh --write-profile
 
@@ -62,18 +73,18 @@ test:
 # overriding a version pin.
 config:
 	@test -f compose.yaml || { echo "error: compose.yaml not found in the repository root." >&2; exit 1; }
-	@test -f .env || { echo "error: .env not found. Run 'cp .env.example .env', then fill in the required values." >&2; exit 1; }
+	@. ./scripts/lib/settings.sh; settings_ready . || { echo "error: $$SETTINGS_WHY" >&2; echo "$$SETTINGS_FIX" >&2; exit 1; }
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
-	@for key in $$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' $(VERSIONS_FILE)); do \
-		if printenv "$$key" >/dev/null || grep -Eq "^[[:space:]]*(export[[:space:]]+)?$$key[[:space:]]*[=:]" .env; then \
+	@. ./scripts/lib/settings.sh; for key in $$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' $(VERSIONS_FILE)); do \
+		if printenv "$$key" >/dev/null || grep -Eq "^[[:space:]]*(export[[:space:]]+)?$$key[[:space:]]*[=:]" "$$SETTINGS_ENV"; then \
 			echo "error: $$key is set in your shell or .env and would override the pin in $(VERSIONS_FILE). Remove it." >&2; \
 			exit 1; \
 		fi; \
 	done
-	@docker compose config --quiet
+	@. ./scripts/lib/settings.sh; settings_compose config --quiet
 	@echo "Compose configuration is valid."
 
-# Refuses unless the Mac role in config/site-profile.md is host. DRY_RUN=1 shows
+# Refuses unless the Mac role in site-profile.md is host. DRY_RUN=1 shows
 # the change only. (A "--dry-run" after make would be read as make's own -n.)
 host-power:
 	@./scripts/host-power.sh $(if $(DRY_RUN),--dry-run)

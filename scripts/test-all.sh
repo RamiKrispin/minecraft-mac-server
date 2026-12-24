@@ -162,7 +162,17 @@ port_busy() { nc -z -G 2 127.0.0.1 25565 >/dev/null 2>&1; }
 
 # --- .env reading (parsed as text, never sourced, values never printed) -------
 
-ENV_FILE="$MAIN/.env"
+# Where the main checkout's code reads its settings: the settings folder, or
+# the checkout itself while it is still on 0.0.3 or older.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 2
+if [ -f "$MAIN/scripts/lib/settings.sh" ]; then
+  ENV_FILE=$SETTINGS_ENV
+  PROFILE_FILE=$SETTINGS_PROFILE
+else
+  ENV_FILE="$MAIN/.env"
+  PROFILE_FILE="$MAIN/config/site-profile.md"
+fi
 # env_get KEY: sets ENV_VALUE to the last KEY= line and ENV_COUNT to how many.
 env_get() {
   local line
@@ -197,18 +207,20 @@ run_settings() {
   say "=== settings: your real configuration ($(rel "$MAIN"))"
 
   if [ ! -f "$ENV_FILE" ]; then
-    fail ".env exists in the main checkout (run 'cp .env.example .env' and fill it in)"
-    add_summary FAIL settings "no .env in the main checkout"
+    fail ".env exists in $(settings_show "${ENV_FILE%/.env}") (run 'make settings', or 'make settings-migrate' for an older checkout)"
+    add_summary FAIL settings "no .env"
     return
   fi
-  pass ".env exists in the main checkout"
+  pass ".env exists in $(settings_show "${ENV_FILE%/.env}")"
 
   mode=$(stat -f '%Lp' "$ENV_FILE" 2>/dev/null)
   case "$mode" in
     600 | 400) pass ".env is readable only by you (mode $mode)" ;;
-    *) fail ".env mode is $mode, should be 600 (chmod 600 .env)" ;;
+    *) fail ".env mode is $mode, should be 600 (chmod 600)" ;;
   esac
-  if git -C "$MAIN" ls-files --error-unmatch .env >/dev/null 2>&1; then
+  if [ "$ENV_FILE" != "$MAIN/.env" ]; then
+    pass ".env is outside the repository"
+  elif git -C "$MAIN" ls-files --error-unmatch .env >/dev/null 2>&1; then
     fail ".env is tracked by Git: remove it from Git now"
   elif git -C "$MAIN" check-ignore -q .env; then
     pass ".env is ignored by Git"
@@ -286,11 +298,11 @@ run_settings() {
     fi
   fi
 
-  role=$(sed -n 's/^| Mac role | *\([a-z]*\) *|.*/\1/p' "$MAIN/config/site-profile.md" 2>/dev/null | head -1)
+  role=$(sed -n 's/^| Mac role | *\([a-z]*\) *|.*/\1/p' "$PROFILE_FILE" 2>/dev/null | head -1)
   if [ -n "$role" ]; then
     pass "site profile names the Mac role ($role)"
   else
-    warn "config/site-profile.md has no Mac role (run make profile)"
+    warn "site-profile.md has no Mac role (run make profile)"
   fi
 
   env_get MC_BACKUP_DIR

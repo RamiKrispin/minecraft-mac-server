@@ -45,6 +45,10 @@ export LC_ALL=C
 
 SRV_ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd -P) || exit 1
 
+# Where this Mac's settings are (SETTINGS_ENV), outside the repository.
+# shellcheck source=lib/settings.sh
+. "$SRV_ROOT/scripts/lib/settings.sh" || exit 1
+
 SRV_SERVICE=minecraft
 SRV_WORLD=world               # must match LEVEL in compose.minecraft.yaml (checked on the container)
 SRV_PORT=25565
@@ -119,8 +123,8 @@ check_overrides() {
     fi
   done
   # Compose also reads COMPOSE_* settings from .env.
-  if [ -f .env ]; then
-    names=$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\(COMPOSE_[A-Za-z0-9_]*\)[[:space:]]*[=:].*/\2/p' .env | sort -u | tr '\n' ' ')
+  if [ -f "$SETTINGS_ENV" ]; then
+    names=$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\(COMPOSE_[A-Za-z0-9_]*\)[[:space:]]*[=:].*/\2/p' "$SETTINGS_ENV" | sort -u | tr '\n' ' ')
     if [ -n "$names" ]; then
       fail "Compose settings in .env: ${names% }"
       note "Remove them from .env. They would change which files or project Compose uses."
@@ -162,14 +166,14 @@ resolve_config() {
     return 1
   fi
   [ -f compose.yaml ] || refuse "compose.yaml not found in the repository root" || return 1
-  [ -f .env ] || refuse ".env not found" "Run 'cp .env.example .env', then fill in the required values." || return 1
-  if ! SRV_CONFIG=$(docker compose config 2>/dev/null) || [ -z "$SRV_CONFIG" ]; then
+  settings_ready "$SRV_ROOT" || refuse "$SETTINGS_WHY" "$SETTINGS_FIX" || return 1
+  if ! SRV_CONFIG=$(settings_compose config 2>/dev/null) || [ -z "$SRV_CONFIG" ]; then
     # --quiet prints only the error, which names a setting, never its value.
-    err=$(docker compose config --quiet 2>&1 | head -3)
+    err=$(settings_compose config --quiet 2>&1 | head -3)
     refuse "The Compose configuration is not valid" "$err" "Run 'make config' and 'make preflight'."
     return 1
   fi
-  services=$(docker compose config --services 2>/dev/null | tr '\n' ' ')
+  services=$(settings_compose config --services 2>/dev/null | tr '\n' ' ')
   if [ "$services" != "$SRV_SERVICE " ]; then
     refuse "Compose defines services other than '$SRV_SERVICE': ${services% }" "Only the Minecraft server belongs in this project."
     return 1
@@ -733,7 +737,7 @@ timeout_setting() {
 gate_and_start() {
   local mode=$1 out rc
   section "Container (created, checked, then started)"
-  out=$(docker compose create --force-recreate --quiet-pull "$SRV_SERVICE" 2>&1)
+  out=$(settings_compose create --force-recreate --quiet-pull "$SRV_SERVICE" 2>&1)
   rc=$?
   find_container || return 1
   if [ "$rc" -ne 0 ] || [ -z "$SRV_CID" ]; then
@@ -1012,7 +1016,7 @@ cmd_inspect() {
   for f in $SRV_OVERRIDE_FILES; do
     { [ -e "$f" ] || [ -L "$f" ]; } && overrides="$overrides $f"
   done
-  if [ -f .env ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_[A-Za-z0-9_]*[[:space:]]*[=:]' .env; then
+  if [ -f "$SETTINGS_ENV" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_[A-Za-z0-9_]*[[:space:]]*[=:]' "$SETTINGS_ENV"; then
     overrides="$overrides COMPOSE_*(.env)"
   fi
   if [ -n "$overrides" ]; then
@@ -1022,8 +1026,10 @@ cmd_inspect() {
     fail "The docker command was not found"
     return 0
   fi
-  if [ ! -f .env ]; then
-    fail ".env not found"
+  printf '  Settings:      %s\n' "$(settings_show)"
+  if ! settings_ready "$SRV_ROOT"; then
+    fail "$SETTINGS_WHY"
+    note "$SETTINGS_FIX"
     return 0
   fi
   if ! resolve_config >/dev/null 2>&1; then

@@ -9,7 +9,7 @@
 # Through make:  make host-power   or   make host-power DRY_RUN=1
 #
 # This is the only script of the project that changes a Mac setting. It
-#   - refuses unless the Mac role in config/site-profile.md is "host";
+#   - refuses unless the Mac role in site-profile.md is "host";
 #   - changes only the AC-power ("-c") settings named above, never the battery
 #     settings, and never touches the display, disk, or any other setting;
 #   - shows the current and new values before it runs anything;
@@ -108,17 +108,17 @@ main() {
   case "$PF_ROLE" in
     host) ;;
     development)
-      refuse "this is a development Mac (the 'Mac role' row of config/site-profile.md)." \
+      refuse "this is a development Mac (the 'Mac role' row of site-profile.md)." \
         "Only a host Mac gets these settings. A development Mac keeps its normal sleep settings."
       return
       ;;
     no-profile)
-      refuse "config/site-profile.md was not found, so the Mac role is unknown." \
-        "Run 'make profile', then enter host in the 'Mac role' row."
+      refuse "site-profile.md was not found, so the Mac role is unknown." \
+        "Run 'make profile' (or 'make settings-migrate', if this checkout holds an older one), then enter host in the 'Mac role' row."
       return
       ;;
     *)
-      refuse "the 'Mac role' row of config/site-profile.md is not exactly development or host." \
+      refuse "the 'Mac role' row of site-profile.md is not exactly development or host." \
         "Fix it, then run this again."
       return
       ;;

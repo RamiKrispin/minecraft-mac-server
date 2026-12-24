@@ -22,6 +22,7 @@ flowchart TD
 
 The message names the cause. The common ones:
 
+- **`.env` not found in the settings folder:** run `make settings` on a new setup, or `make settings-migrate` when you come from 0.0.3 or older. If you use `MC_CONFIG_DIR`, check that it is set in this shell. See [Your settings folder](08-operations.md#your-settings-folder).
 - **Data folder missing or unreadable:** check `MC_DATA_DIR` in `.env` and that the drive is mounted. Run `make inspect` for a read-only report. Do not run `make data-init` unless you want a new world.
 - **No saved world in the folder:** the folder exists but `<folder>/world/level.dat` does not. Point `MC_DATA_DIR` at the right folder, or run `make data-init` for a first run.
 - **Override in play:** remove `compose.override.yaml`, unset `COMPOSE_FILE`, or remove the pin variable from `.env` or your shell.

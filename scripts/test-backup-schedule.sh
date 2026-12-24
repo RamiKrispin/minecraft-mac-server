@@ -61,6 +61,10 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/schedule-test.XXXXXX") || exit 1
 WORK="$T/repo"
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/data"
 DEST="$WORK/runtime/backups"
 LOG="$WORK/runtime/logs/backup.log"
@@ -97,7 +101,7 @@ real_state() {
 
 cleanup() {
   launchctl bootout "$DOMAIN/$TEST_LABEL" >/dev/null 2>&1
-  (cd "$WORK" 2>/dev/null && docker compose down --remove-orphans >/dev/null 2>&1)
+  (cd "$WORK" 2>/dev/null && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   chmod -R u+w "${T:?}" 2>/dev/null
   rm -rf "${T:?}"
 }
@@ -113,7 +117,7 @@ mk() {
 }
 # runjob [ENV=VALUE...]: the scheduled run, as launchd starts it. Sets RC.
 runjob() {
-  (cd "$WORK" && env -i HOME="$HOME" PATH="$JOB_PATH" BACKUP_SCHEDULE_LABEL="$TEST_LABEL" \
+  (cd "$WORK" && env -i HOME="$HOME" PATH="$JOB_PATH" MC_CONFIG_DIR="$SETTINGS" BACKUP_SCHEDULE_LABEL="$TEST_LABEL" \
     BACKUP_SCHEDULE_NOTIFY="$SHIMS/notify" "$@" /bin/bash ./scripts/backup-schedule.sh run) >/dev/null 2>&1
   RC=$?
 }
@@ -127,11 +131,11 @@ expect() { # expect NAME WANT_RC PATTERN
   fi
 }
 set_env() {
-  local tmp="$WORK/.env.tmp"
-  grep -v "^$1=" "$WORK/.env" >"$tmp"
+  local tmp="$SETTINGS/.env.tmp"
+  grep -v "^$1=" "$SETTINGS/.env" >"$tmp"
   printf '%s=%s\n' "$1" "$2" >>"$tmp"
-  mv "$tmp" "$WORK/.env"
-  chmod 600 "$WORK/.env"
+  mv "$tmp" "$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
 }
 results() { if [ -f "$LOG" ]; then grep -c '^scheduled backup: ' "$LOG"; else echo 0; fi; }
 last_result() { grep '^scheduled backup: ' "$LOG" 2>/dev/null | tail -1; }
@@ -176,12 +180,12 @@ cp "$ROOT/scripts/server.sh" "$ROOT/scripts/backup.sh" "$ROOT/scripts/backup-sch
 cp "$ROOT/scripts/lib/"*.sh "$WORK/scripts/lib/" || exit 1
 sed "s/^name: .*/name: $TEST_PROJECT/" "$ROOT/compose.yaml" >"$WORK/compose.yaml"
 chmod +x "$WORK/scripts/"*.sh
-cp "$ROOT/.env.example" "$WORK/.env"
-chmod 600 "$WORK/.env"
+cp "$ROOT/.env.example" "$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
 set_env MC_DATA_DIR ./runtime/data
 set_env MC_BACKUP_DIR ./runtime/backups
 set_env MC_HEAP_SIZE 2G
-printf '| Mac role | development |\n' >"$WORK/config/site-profile.md"
+printf '| Mac role | development |\n' >"$SETTINGS/site-profile.md"
 # The copy is a Git repository of its own, so the manifest's commit line works.
 (cd "$WORK" && git init -q && git add -A >/dev/null 2>&1 && git -c user.name=t -c user.email=t@t commit -qm t) >/dev/null 2>&1
 make_data
