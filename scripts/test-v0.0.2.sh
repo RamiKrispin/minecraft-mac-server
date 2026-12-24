@@ -67,6 +67,14 @@ mkdir -p "$ROOT/tmp/test-results" || exit 1
 # Under the repository (and so under /Users), which Docker Desktop shares.
 T=$(mktemp -d "$ROOT/tmp/v002-test.XXXXXX") || exit 1
 WORK="$T/checkout"
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/$DATA_NAME"
 SECRET="$T/rcon-password"    # filled after a boot; never printed
 
@@ -331,7 +339,7 @@ combine() {
 operator_accepted_eula() {
   local f main
   main=$(CDPATH='' cd "$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)/.." >/dev/null 2>&1 && pwd -P)
-  for f in "$ROOT/.env" "${main:-$ROOT}/.env"; do
+  for f in "$REAL_ENV" "$ROOT/.env" "${main:-$ROOT}/.env"; do
     [ -f "$f" ] || continue
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -n 1 | tr -d '\r' | grep -qix 'true'
     return
@@ -361,9 +369,9 @@ prepare_checkout() {
         -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' \
         -e 's|^DOCKER_VM_MEMORY=.*|DOCKER_VM_MEMORY=4G|' \
         -e "s|^MINECRAFT_EULA=.*|MINECRAFT_EULA=$eula|" \
-        "$WORK/.env.example" >"$WORK/.env"
+        "$WORK/.env.example" >"$SETTINGS/.env"
     ) &&
-    cp -p "$WORK/.env" "$T/env.good" &&
+    cp -p "$SETTINGS/.env" "$T/env.good" &&
     cp "$WORK/compose.minecraft.yaml" "$T/compose.minecraft.good" &&
     mkdir -p "$WORK/runtime/backups"
 }
@@ -372,13 +380,13 @@ prepare_checkout() {
 # test one, and no script or Makefile line names the real project.
 copy_is_isolated() {
   local name literal
-  name=$(cd "$WORK" && docker compose config 2>/dev/null | sed -n 's/^name: //p')
+  name=$(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" config 2>/dev/null | sed -n 's/^name: //p')
   literal=$(cat "$WORK/Makefile" "$WORK/scripts/server.sh" 2>/dev/null |
     grep -v '^[[:space:]]*#' | grep -F "$REAL_PROJECT")
   [ "$name" = "$TEST_PROJECT" ] && [ -z "$literal" ]
 }
 
-set_role() { sed -i '' "s/^| Mac role |.*/| Mac role | $1 |/" "$WORK/config/site-profile.md"; }
+set_role() { sed -i '' "s/^| Mac role |.*/| Mac role | $1 |/" "$SETTINGS/site-profile.md"; }
 
 has_lifecycle() {
   local target
@@ -730,7 +738,7 @@ expect_gate_refusal() { # expect_gate_refusal DESCRIPTION REASON-REGEX [VAR=VALU
 
 restore_copy() {
   rm -f "$WORK/compose.override.yaml" "$WORK/docker-compose.override.yml"
-  cp -p "$T/env.good" "$WORK/.env"
+  cp -p "$T/env.good" "$SETTINGS/.env"
   cp "$T/compose.minecraft.good" "$WORK/compose.minecraft.yaml"
 }
 
@@ -748,7 +756,7 @@ check_start_gate() {
   expect_gate_refusal "COMPOSE_ENV_FILES set" "COMPOSE_ENV_FILES" COMPOSE_ENV_FILES=.env
   expect_gate_refusal "COMPOSE_PROJECT_NAME set" "COMPOSE_PROJECT_NAME" \
     COMPOSE_PROJECT_NAME="$TEST_PROJECT-other"
-  printf 'PAPER_BUILD=1\n' >>"$WORK/.env"
+  printf 'PAPER_BUILD=1\n' >>"$SETTINGS/.env"
   expect_gate_refusal "a version pin overridden in .env" "PAPER_BUILD"
   restore_copy
   expect_gate_refusal "a version pin overridden in the shell" "PAPER_BUILD" PAPER_BUILD=1
@@ -863,7 +871,7 @@ release_checks() {
 
   step "Preflight reports power and start at sign-in for the Mac's role"
   run "make profile" in_work profile
-  if [ "$RC" -eq 0 ] && [ -f "$WORK/config/site-profile.md" ]; then
+  if [ "$RC" -eq 0 ] && [ -f "$SETTINGS/site-profile.md" ]; then
     check_power_report
     step "make host-power: refusal and dry run"
     check_host_power

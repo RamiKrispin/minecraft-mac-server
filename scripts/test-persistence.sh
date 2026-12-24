@@ -63,6 +63,14 @@ T=$(mktemp -d "$ROOT/tmp/persistence-test.XXXXXX") || exit 1
 PROJECT="mcms-ps-$$"
 SIGN="persistence sign $$"
 WORK="$T/repo"
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 PIN_IMAGE=$(sed -n 's/^MINECRAFT_IMAGE=//p' config/versions.env)
 
 N_PASS=0 N_FAIL=0 N_SKIP=0
@@ -74,7 +82,7 @@ note() { say "        $1"; }
 check() { if [ "$1" -eq 0 ]; then pass "$2"; else fail "$2" "${3:-}"; fi; }
 
 cleanup() {
-  [ -d "$WORK" ] && (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+  [ -d "$WORK" ] && (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   chmod -R u+w "${T:?}" 2>/dev/null
   rm -rf "${T:?}"
 }
@@ -123,7 +131,7 @@ read_sign() {
 say "AT-02, the world survives a new container: $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD), $(date '+%Y-%m-%d %H:%M %Z')"
 
 EULA=FALSE
-for f in "$ROOT/.env" "$MAIN/.env"; do
+for f in "$REAL_ENV" "$ROOT/.env" "$MAIN/.env"; do
   if [ -f "$f" ]; then
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && EULA=TRUE
     break
@@ -155,14 +163,14 @@ sed "s/^name: .*/name: $PROJECT/" compose.yaml >"$WORK/compose.yaml"
 printf '#!/bin/bash\necho "stand-in preflight"\n' >"$WORK/scripts/preflight.sh"
 chmod +x "$WORK/scripts/"*.sh
 sed -e 's|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|' -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
-  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$WORK/.env"
-chmod 600 "$WORK/.env"
-printf '| Mac role | development |\n' >"$WORK/config/site-profile.md"
+  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
+printf '| Mac role | development |\n' >"$SETTINGS/site-profile.md"
 if [ "$PORT" -ne 25565 ]; then
   # Only the port on this Mac changes; the start gate of the copy expects it.
   sed -i '' "s/published: \"25565\"/published: \"$PORT\"/" "$WORK/compose.minecraft.yaml"
   sed -i '' 's/\$SRV_BIND:\$SRV_PORT/$SRV_BIND:'"$PORT"'/g' "$WORK/scripts/server.sh"
-  sed -i '' 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' "$WORK/.env"
+  sed -i '' 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' "$SETTINGS/.env"
 fi
 if ! grep -qx "name: $PROJECT" "$WORK/compose.yaml"; then
   fail "the copy has its own Compose project name"
@@ -183,7 +191,7 @@ printf '%s' "$out" | grep -qF "$SIGN"
 check $? "a sign is placed" "The server answered: $out"
 mk stop
 expect "make stop saves the world" 0 'stopped: the world was saved' || finish
-(cd "$WORK" && docker compose rm -f -s >/dev/null 2>&1)
+(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" rm -f -s >/dev/null 2>&1)
 [ -n "$c1" ] && [ -z "$(cid)" ]
 check $? "the container is removed"
 mk up

@@ -43,10 +43,15 @@ The folder named by `MC_DATA_DIR` is mounted into the container, and Compose nev
 <repository>/
 ├── compose.yaml
 ├── compose.minecraft.yaml
-├── .env                  # ignored by Git
 ├── runtime/data/         # ignored; default folder for the world and server data
 └── tmp/                  # ignored; test results
+
+~/.config/minecraft-mac-server/    # or MC_CONFIG_DIR; outside the repository
+├── .env                  # machine settings
+└── site-profile.md       # profile of this Mac
 ```
+
+The scripts pass that `.env` to Compose with `--env-file`. Use the `make` commands: a plain `docker compose` command does not find it.
 
 Backups go to the folder set in `MC_BACKUP_DIR`, from release 0.0.3. Do not store live world data inside this repository outside the Git-ignored `runtime/` folder.
 
