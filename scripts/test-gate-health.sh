@@ -121,7 +121,16 @@ done
 
 # --- make health on the real server, read-only -------------------------------------
 
-env_value() { sed -n "s/^$1=//p" "$MAIN/.env" 2>/dev/null | tail -1 | tr -d '\r'; }
+# Where the main checkout's code reads its settings: the settings folder, or
+# the checkout itself while it is still on 0.0.3 or older.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 2
+if [ -f "$MAIN/scripts/lib/settings.sh" ]; then
+  REAL_ENV=$SETTINGS_ENV
+else
+  REAL_ENV="$MAIN/.env"
+fi
+env_value() { sed -n "s/^$1=//p" "$REAL_ENV" 2>/dev/null | tail -1 | tr -d '\r'; }
 absolute() { case "$1" in ./*) printf '%s/%s' "$MAIN" "${1#./}" ;; *) printf '%s' "$1" ;; esac; }
 
 say ""
@@ -129,10 +138,10 @@ say "make health on your real server (read-only, from a temporary copy)"
 if [ "$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null)" != healthy ]; then
   skip "Your server is not running and healthy"
 elif [ -z "$(env_value MC_DATA_DIR)" ]; then
-  skip "MC_DATA_DIR is not set in the main checkout's .env"
+  skip "MC_DATA_DIR is not set in your .env"
 else
   C="$T/copy"
-  mkdir -p "$C/config" "$C/scripts" &&
+  mkdir -p "$C/config" "$C/scripts" "$T/settings" &&
     cp Makefile VERSION compose.yaml compose.minecraft.yaml "$C/" &&
     cp config/versions.env "$C/config/" &&
     cp scripts/healthcheck.sh scripts/backup-schedule.sh scripts/backup.sh scripts/server.sh scripts/preflight.sh "$C/scripts/" &&
@@ -140,9 +149,9 @@ else
   (
     umask 077
     printf 'MC_DATA_DIR=%s\nMC_BACKUP_DIR=%s\nMC_BIND_ADDRESS=127.0.0.1\nMC_HEAP_SIZE=2G\n' \
-      "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$C/.env"
+      "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$T/settings/.env"
   )
-  make --no-print-directory -s -C "$C" health >"$LOGS/real-health.log" 2>&1
+  MC_CONFIG_DIR="$T/settings" make --no-print-directory -s -C "$C" health >"$LOGS/real-health.log" 2>&1
   sed "s|${HOME:-/nonexistent}|~|g; s/^/      /" "$LOGS/real-health.log" | tee -a "$RESULT"
   for line in 'Server running and healthy' 'Running Java' 'Running Minecraft' 'Running Paper build' \
     'Open only to this Mac' 'Online mode and the allowlist are on' 'Tick rate'; do

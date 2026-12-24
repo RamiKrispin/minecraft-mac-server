@@ -2,6 +2,37 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
+## 0.1.0 - unreleased
+
+Play on the Mac: join from Minecraft: Java Edition on the Mac that runs the server, with an allowlist, operator commands, and a health check. Your settings now live outside the repository.
+
+### Changed
+
+- **Your settings move out of the repository** (ADR-013). `.env` and `site-profile.md` are read from `~/.config/minecraft-mac-server/`, or from `MC_CONFIG_DIR`. Coming from 0.0.3, run `make settings-migrate` once after updating (`DRY_RUN=1` shows it first). It copies, overwrites nothing, and deletes nothing. Until then `make up` refuses to start and scheduled backups fail with a notification.
+- The backup lock moved to the settings folder, because every checkout now shares the same settings.
+- The start gate refuses a container whose allowlist or enforcement is off. Once the server is healthy, `make up` also reads `online-mode`, `white-list`, and `enforce-whitelist` in its `server.properties`, and stops a server it just started if one of them is not on.
+
+### Added
+
+- `make players`, `make player-add NAME=<name>`, `make player-remove NAME=<name>` (ADR-012): the allowlist, changed through the running server and confirmed by reading it back. Removing a player also takes operator rights away and disconnects the player.
+- `make op-add NAME=<name>` and `make op-remove NAME=<name>`: operator rights, only for a player on the allowlist. Nobody is an operator by default.
+- `make health` (ADR-011): a read-only check of the server, versions, port, access settings, tick rate, disk space, and backups, one line each. It runs only when you run it.
+- `make settings`: shows the settings folder and creates a missing `.env` from the example.
+- `scripts/test-settings.sh`: tests for the settings folder, the migration, and a scan for personal data in the tracked files.
+- Docs: from a fresh clone to the first join, players and operators, joining from the Mac, troubleshooting by game message, who can join, and maintenance checklists (`docs/10-maintenance.md`).
+- Tests: `scripts/test-players.sh`, `scripts/test-gate-health.sh`, `scripts/test-health.sh`, `scripts/test-persistence.sh` (AT-02 and the allowlist), `scripts/test-secrets.sh` (AT-13, the files and the full Git history), `scripts/test-play.sh` (the guided test with the game), `scripts/test-v0.1.0-all.sh` (every suite), and the release gate `scripts/test-v0.1.0.sh`.
+
+### Known limits
+
+- Only the Mac that runs the server can join. Home network play comes in 0.2.0, remote play in 0.3.0.
+- The server runs Minecraft 26.3. A newer game cannot join: use a 26.3 installation in the launcher.
+- Nothing runs `make health` for you, so the Mac does not tell you when the server is unhealthy.
+- The limits of 0.0.3 on backups still apply: no off-device copy yet.
+
+### Not run
+
+- A real host Mac and `shellcheck`.
+
 ## 0.0.3 - 2026-12-22
 
 Save and recover: the world survives a new container, backups are taken by hand and every 6 hours, checked, and pruned, and a backup can be proven and put back as the live world.

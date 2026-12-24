@@ -2,7 +2,7 @@
 
 ## Same Wi-Fi access
 
-A Java player on the home network connects to the Mac's LAN address, such as `192.168.1.50:25565`. Reserve the Mac's address in the router's DHCP configuration so it does not change unexpectedly.
+A Java player on the home network connects to the Mac's LAN address, written `<LAN address of the Mac>:25565`. Reserve the Mac's address in the router's DHCP configuration so it does not change unexpectedly.
 
 For Bedrock through Geyser, the player uses the Mac's LAN address and UDP port `19132`.
 

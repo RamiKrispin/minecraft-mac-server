@@ -55,6 +55,14 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/players-test.XXXXXX") || exit 1
 FAKE="$T/fake"                # the copy that talks to the stand-in docker
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 LIVE="$T/live"                # the copy with the real throwaway server
 STATE="$T/state"              # what the stand-in does
 SECRET="$T/secret"
@@ -89,7 +97,7 @@ cleanup() {
     wait "$BOOT_PID" 2>/dev/null
   fi
   if [ -d "$LIVE" ]; then
-    (cd "$LIVE" && docker compose down --remove-orphans >/dev/null 2>&1)
+    (cd "$LIVE" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   rm -rf "${T:?}"
 }
@@ -118,13 +126,14 @@ container_state() {
 }
 
 make_copy() { # make_copy DIR PROJECT PORT
-  mkdir -p "$1/config" "$1/scripts" "$1/runtime/data" || return 1
+  mkdir -p "$1/config" "$1/scripts/lib" "$1/runtime/data" || return 1
   cp "$ROOT/Makefile" "$1/" &&
     cp "$ROOT/config/versions.env" "$1/config/" &&
-    cp "$ROOT/scripts/server.sh" "$ROOT/scripts/players.sh" "$1/scripts/" || return 1
+    cp "$ROOT/scripts/server.sh" "$ROOT/scripts/players.sh" "$1/scripts/" &&
+    cp "$ROOT/scripts/lib/settings.sh" "$1/scripts/lib/" || return 1
   sed "s/^name: .*/name: $2/" "$ROOT/compose.yaml" >"$1/compose.yaml"
   sed "s/published: \"25565\"/published: \"$3\"/" "$ROOT/compose.minecraft.yaml" >"$1/compose.minecraft.yaml"
-  sed -e 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' -e 's/^MINECRAFT_EULA=.*/MINECRAFT_EULA=TRUE/' "$ROOT/.env.example" >"$1/.env"
+  sed -e 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' -e 's/^MINECRAFT_EULA=.*/MINECRAFT_EULA=TRUE/' "$ROOT/.env.example" >"$SETTINGS/.env"
   grep -qx "name: $2" "$1/compose.yaml" && grep -q "published: \"$3\"" "$1/compose.minecraft.yaml"
 }
 
@@ -145,7 +154,7 @@ REAL_BEFORE=$(container_state "$REAL_PROJECT")
 
 eula_accepted() {
   local f
-  for f in "$ROOT/.env" "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../.env"; do
+  for f in "$REAL_ENV" "$ROOT/.env" "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../.env"; do
     [ -r "$f" ] || continue
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && return 0
   done
@@ -188,8 +197,8 @@ fi
 boot_server() { # runs in the background; exits 0 once the server is healthy
   local cid i=0
   cd "$LIVE" || exit 1
-  docker compose create --quiet-pull >/dev/null 2>&1 && docker compose start >/dev/null 2>&1 || exit 1
-  cid=$(docker compose ps -a -q)
+  docker compose --env-file "$SETTINGS/.env" create --quiet-pull >/dev/null 2>&1 && docker compose --env-file "$SETTINGS/.env" start >/dev/null 2>&1 || exit 1
+  cid=$(docker compose --env-file "$SETTINGS/.env" ps -a -q)
   while [ "$i" -lt 300 ]; do
     [ "$(docker inspect --format '{{.State.Health.Status}}' "$cid" 2>/dev/null)" != healthy ] || exit 0
     sleep 1
@@ -231,7 +240,7 @@ sub slurp { local $/; open(my $h, '<', $_[0]) or return ''; my $x = <$h>; $x // 
 sub spew { open(my $h, '>', $_[0]) or die; print $h $_[1]; close $h }
 my $mode = ' ' . join(' ', split(' ', slurp("$S/mode"))) . ' ';
 sub on { $mode =~ / \Q$_[0]\E / }
-if ("@ARGV" =~ /^compose config/) {
+if ("@ARGV" =~ /^compose --env-file \S+ config/) {
   (my $k = "@ARGV") =~ s/\W/_/g;
   system("'$ENV{REAL_DOCKER}' @ARGV > '$S/$k'") == 0 or exit 1 unless -s "$S/$k";
   print slurp("$S/$k"); exit 0;
@@ -558,13 +567,13 @@ else
     else
       say "NOTE  Optional check left out: looking up a real account at Mojang (no name given)"
     fi
-    (cd "$LIVE" && docker compose stop >/dev/null 2>&1)
+    (cd "$LIVE" && docker compose --env-file "$SETTINGS/.env" stop >/dev/null 2>&1)
     live player-add NAME=McmsTestOne
     expect "With the server stopped, make player-add refuses" 2 'The server is stopped'
     live players
     expect "  ... and make players shows the saved list" 0 '^  McmsTestTwo$'
   fi
-  (cd "$LIVE" && docker compose down --remove-orphans >/dev/null 2>&1)
+  (cd "$LIVE" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 fi
 
 say ""

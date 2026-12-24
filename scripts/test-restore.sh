@@ -52,6 +52,14 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/restore-suite.XXXXXX") || exit 1
 WORK="$T/repo"
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/data"
 STORE="$WORK/runtime/backups"
 
@@ -142,9 +150,9 @@ expect() {
 }
 
 set_env() {
-  grep -v "^$1=" "$WORK/.env" >"$T/env.tmp"
+  grep -v "^$1=" "$SETTINGS/.env" >"$T/env.tmp"
   printf '%s=%s\n' "$1" "$2" >>"$T/env.tmp"
-  cat "$T/env.tmp" >"$WORK/.env"
+  cat "$T/env.tmp" >"$SETTINGS/.env"
 }
 
 # Removes the copy's data folder and the folders make restore kept.
@@ -242,7 +250,7 @@ esac
 # The operator's own acceptance, from this checkout or the main one.
 EULA=FALSE
 MAIN_ROOT=$(CDPATH='' cd "$(git -C "$ROOT" rev-parse --git-common-dir)/.." >/dev/null 2>&1 && pwd -P)
-for f in "$ROOT/.env" "$MAIN_ROOT/.env"; do
+for f in "$REAL_ENV" "$ROOT/.env" "$MAIN_ROOT/.env"; do
   if [ -f "$f" ]; then
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && EULA=TRUE
     break
@@ -253,15 +261,15 @@ mkdir -p "$WORK/config" "$WORK/scripts/lib" "$STORE" || exit 1
 cp "$ROOT/Makefile" "$ROOT/.gitignore" "$ROOT/VERSION" "$ROOT/compose.minecraft.yaml" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$ROOT/scripts/restore.sh" "$ROOT/scripts/restore-test.sh" "$WORK/scripts/" || exit 1
-cp "$ROOT/scripts/lib/restore-common.sh" "$WORK/scripts/lib/" || exit 1
+cp "$ROOT/scripts/lib/restore-common.sh" "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
 sed "s/^name: .*/name: $TEST_PROJECT/" "$ROOT/compose.yaml" >"$WORK/compose.yaml"
 # Stand-in preflight: the real one is tested by "make test".
 printf '#!/bin/bash\necho "stand-in preflight"\n' >"$WORK/scripts/preflight.sh"
 chmod +x "$WORK/scripts/"*.sh
 sed -e 's|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|' -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
-  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' "$ROOT/.env.example" >"$WORK/.env"
-chmod 600 "$WORK/.env"
-name=$(cd "$WORK" && docker compose config 2>/dev/null | sed -n 's/^name: //p')
+  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' "$ROOT/.env.example" >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
+name=$(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" config 2>/dev/null | sed -n 's/^name: //p')
 if [ "$name" != "$TEST_PROJECT" ]; then
   fail "The copy uses its own project name" "Found '$name'. Nothing else was run."
   finish

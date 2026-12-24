@@ -58,7 +58,7 @@ A repository scan finds no Tailscale auth keys, Floodgate private keys, `.env`, 
 
 ## AT-14 Cross-Mac restore
 
-**Given** a backup taken on the development Mac of a world containing a recognizable test sign, **when** a second Apple Silicon Mac clones the repository fresh, creates `.env` from `.env.example`, passes preflight, and restores that backup, **then**:
+**Given** a backup taken on the development Mac of a world containing a recognizable test sign, **when** a second Apple Silicon Mac clones the repository fresh, creates its settings with `make settings`, passes preflight, and restores that backup, **then**:
 
 - The server starts and the test sign is present.
 - The running Java, Minecraft, Paper, and plugin versions match the backup's version manifest, and the archive passes its checksum.

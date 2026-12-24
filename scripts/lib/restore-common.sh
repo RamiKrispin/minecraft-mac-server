@@ -38,8 +38,8 @@ MF_ROLE=""
 setting() {
   if printenv "$1" >/dev/null 2>&1; then
     printenv "$1"
-  elif [ -f "$SRV_ROOT/.env" ]; then
-    sed -n "s/^$1=//p" "$SRV_ROOT/.env" | tail -1 | tr -d '\r'
+  elif [ -f "$SETTINGS_ENV" ]; then
+    sed -n "s/^$1=//p" "$SETTINGS_ENV" | tail -1 | tr -d '\r'
   fi
 }
 

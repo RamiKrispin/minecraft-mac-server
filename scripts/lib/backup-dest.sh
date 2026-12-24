@@ -136,7 +136,7 @@ bdest_check() {
     elif [ "$role" = development ]; then
       bdest_line WARN "Backups are on the same disk as the world" "Fine for test worlds on a development Mac. If this disk fails, both are lost."
     else
-      bdest_line FAIL "Backups are on the same disk as the world" "If this disk fails, both are lost. Use an external drive or NAS. Only a Mac whose role in config/site-profile.md is development may do this."
+      bdest_line FAIL "Backups are on the same disk as the world" "If this disk fails, both are lost. Use an external drive or NAS. Only a Mac whose role in site-profile.md is development may do this."
       bad=1
     fi
   fi

@@ -79,6 +79,12 @@ if ! git check-ignore -q "$RESULT_REL"; then
 fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/v0.0.3-test.XXXXXX") || exit 1
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+SETTINGS="$T/settings"         # the settings folder of the AT-02 copy, never yours
+mkdir -p "$SETTINGS" || exit 1
 OWN="$T/own.txt"         # this script's own check lines, for the acceptance table
 : >"$RESULT"
 : >"$OWN"
@@ -150,7 +156,7 @@ restart_server() {
 }
 cleanup() {
   if [ -n "$WORK" ] && [ -d "$WORK" ]; then
-    (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+    (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   chmod -R u+w "${T:?}" 2>/dev/null
   rm -rf "${T:?}"
@@ -207,7 +213,7 @@ fi
 # --- Stop the real server for the boot parts, with the operator's OK ----------------
 
 EULA=FALSE
-for f in "$ROOT/.env" "$MAIN/.env"; do
+for f in "$REAL_ENV" "$ROOT/.env" "$MAIN/.env"; do
   if [ -f "$f" ]; then
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && EULA=TRUE
     break
@@ -258,7 +264,7 @@ elif ! docker image inspect "$(sed -n 's/^MINECRAFT_IMAGE=//p' config/versions.e
 fi
 
 OUT="" RC=0
-mk() { OUT=$(cd "$WORK" && make --no-print-directory "$@" 2>&1); RC=$?; }
+mk() { OUT=$(cd "$WORK" && MC_CONFIG_DIR="$SETTINGS" make --no-print-directory "$@" 2>&1); RC=$?; }
 expect() { # expect NAME WANT_RC PATTERN
   if [ "$RC" -eq "$2" ] && printf '%s\n' "$OUT" | grep -Eq -- "$3"; then
     pass "$1"
@@ -294,9 +300,9 @@ at02() {
   printf '#!/bin/bash\necho "stand-in preflight"\n' >"$WORK/scripts/preflight.sh"
   chmod +x "$WORK/scripts/"*.sh
   sed -e 's|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|' -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
-    -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$WORK/.env"
-  chmod 600 "$WORK/.env"
-  printf '| Mac role | development |\n' >"$WORK/config/site-profile.md"
+    -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
+  printf '| Mac role | development |\n' >"$SETTINGS/site-profile.md"
   grep -qx "name: $TEST_PROJECT" "$WORK/compose.yaml" || { fail "AT-02: the copy has its own project name"; return; }
   note "Temporary copy, project $TEST_PROJECT (a first boot downloads the server files)."
 
@@ -316,7 +322,7 @@ at02() {
   rcon "forceload remove 5 5" >/dev/null
   mk stop
   expect "AT-02, AT-03: make stop saves the world" 0 'stopped: the world was saved'
-  (cd "$WORK" && docker compose rm -f -s >/dev/null 2>&1)
+  (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" rm -f -s >/dev/null 2>&1)
   [ -z "$(cid)" ]
   check $? "AT-02: the container is removed"
   mk up
@@ -330,7 +336,7 @@ at02() {
   check $? "AT-02: the sign is still there" "The server answered: $out"
   mk stop
   expect "AT-02: the new container stops cleanly" 0 'stopped: the world was saved'
-  (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+  (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 }
 if [ -n "$why" ]; then
   skip "AT-02: the world survives removing and recreating the container" "$why"

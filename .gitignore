@@ -1,5 +1,9 @@
-# Local operator profile
-/config/site-profile.md
+# Settings of one Mac. They live outside the repository, in
+# ~/.config/minecraft-mac-server (scripts/lib/settings.sh). These patterns catch
+# a copy left here by an older release, or a settings folder put in here.
+site-profile.md
+profile-backups/
+.backup-lock/
 
 # Runtime data and secrets. The patterns also cover copies of .env, which hold
 # the same password.

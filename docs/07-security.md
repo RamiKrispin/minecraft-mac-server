@@ -47,7 +47,7 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 - RCON used only inside the container, for clean stops and backups. The image generates a new random password at every start; none is stored in `.env` or Compose, and `docker inspect` shows none. Scripts reach RCON only through `docker exec ... rcon-cli`. Never publish port 25575 on the Mac.
 - The start gate (`make up`) refuses to start when the container would publish any port other than TCP 25565 on the bind address, run an image or version other than the pins, have online mode, the allowlist, or its enforcement off, or when a Compose override or a pin override is in play.
 - A missing data folder never becomes an empty world: only `make data-init`, run by the operator, creates one.
-- `.env` readable only by you (mode 600). Preflight checks it.
+- Your settings (`.env` and the site profile) live outside the repository, in `~/.config/minecraft-mac-server` ([ADR-013](../DECISIONS.md)). `.env` is readable only by you (mode 600). Preflight checks it.
 - macOS firewall enabled.
 - FileVault enabled.
 - Automatic backup plus restore test.

@@ -337,18 +337,24 @@ CID=$(docker inspect -f '{{.Id}}' "$CONTAINER")
 DATA=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$CID")
 STATE_BEFORE=$(docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Running}}' "$CID")
 
-# This checkout's commands, in a copy with the settings of the main checkout.
-env_value() { sed -n "s/^$1=//p" "$MAIN/.env" 2>/dev/null | tail -1 | tr -d '\r'; }
+# This checkout's commands, in a copy with its own settings folder, which holds
+# the folders of your real server. MC_CONFIG_DIR is set for the copy only.
+# Where the main checkout's code reads its settings: the settings folder, or
+# the checkout itself while it is still on 0.0.3 or older.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 2
+if [ -f "$MAIN/scripts/lib/settings.sh" ]; then REAL_ENV=$SETTINGS_ENV; else REAL_ENV="$MAIN/.env"; fi
+env_value() { sed -n "s/^$1=//p" "$REAL_ENV" 2>/dev/null | tail -1 | tr -d '\r'; }
 absolute() { case "$1" in ./*) printf '%s/%s' "$MAIN" "${1#./}" ;; *) printf '%s' "$1" ;; esac; }
 COPY="$T/copy"
-mkdir -p "$COPY/config" && cp Makefile VERSION compose.yaml compose.minecraft.yaml "$COPY/" &&
+mkdir -p "$COPY/config" "$T/settings" && cp Makefile VERSION compose.yaml compose.minecraft.yaml "$COPY/" &&
   cp config/versions.env "$COPY/config/" && cp -R scripts "$COPY/scripts" &&
   (umask 077 && printf 'MC_DATA_DIR=%s\nMC_BACKUP_DIR=%s\nMC_BIND_ADDRESS=127.0.0.1\nMC_HEAP_SIZE=2G\n' \
-    "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$COPY/.env") ||
+    "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$T/settings/.env") ||
   { fail "The commands of this checkout could be prepared"; exit 1; }
 # The reply holds the account name, so it goes to the screen only.
 players() {
-  (trap '' INT TERM HUP; cd "$COPY" && ./scripts/players.sh "$@") </dev/null >"$T/players" 2>&1
+  (trap '' INT TERM HUP; cd "$COPY" && MC_CONFIG_DIR="$T/settings" ./scripts/players.sh "$@") </dev/null >"$T/players" 2>&1
   local rc=$?
   sed '/^$/d; s/^/    /' "$T/players"
   return "$rc"
@@ -360,7 +366,7 @@ access_on() { # online mode, allowlist, and enforcement in the running server
   done
 }
 
-(cd "$COPY" && ./scripts/healthcheck.sh) >"$T/health" 2>&1
+(cd "$COPY" && MC_CONFIG_DIR="$T/settings" ./scripts/healthcheck.sh) >"$T/health" 2>&1
 if [ $? -eq 0 ]; then
   pass "make health finds no problem on your server"
 else

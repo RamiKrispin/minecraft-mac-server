@@ -1,6 +1,6 @@
 # Minecraft host profile
 
-Copy this template to `config/site-profile.md` and fill in the local copy. Git ignores the copy; keep machine-specific values out of this template. Keep passwords, private keys, and access tokens in their credential stores.
+`make profile` copies this template to `site-profile.md` in your settings folder (`~/.config/minecraft-mac-server`, outside the repository). Fill in that copy, and keep machine-specific values out of this template. Keep passwords, private keys, and access tokens in their credential stores.
 
 Keep the row labels (the first column) unchanged, because scripts may rely on them.
 
@@ -32,7 +32,7 @@ You decide these.
 
 These describe the current state of this Mac, as detected by preflight. They can change, for example after a macOS update.
 
-`make preflight` only compares these rows with the Mac. `make profile` writes them and keeps the previous copy under `runtime/profile-backups/`. Write a literal pipe inside a cell as `\|`.
+`make preflight` only compares these rows with the Mac. `make profile` writes them and keeps the previous copy in `profile-backups/` in the same folder. Write a literal pipe inside a cell as `\|`.
 
 | Detected field | Value |
 |---|---|

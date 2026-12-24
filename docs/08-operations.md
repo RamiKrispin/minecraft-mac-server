@@ -6,6 +6,8 @@ Run every command from the repository root. The last column is the release that 
 
 | Command | What it does | Since |
 |---|---|---|
+| `make settings` | Shows your settings folder and creates a missing `.env` in it. Never overwrites a file | 0.1.0 |
+| `make settings-migrate` | Copies the settings an older release kept in the checkout. `DRY_RUN=1` only shows it | 0.1.0 |
 | `make preflight` | Checks whether this Mac is ready. Read-only | 0.0.1 |
 | `make config` | Validates the Compose configuration without starting anything | 0.0.1 |
 | `make data-init` | First run only: creates the data folder and a new world, then stops the server | 0.0.2 |
@@ -28,6 +30,43 @@ Run every command from the repository root. The last column is the release that 
 | `make health` | Checks the running server, one line per check. Read-only | 0.1.0 |
 | `make update` | Upgrade with a backup first | later |
 
+## Your settings folder
+
+Everything that is yours lives outside the repository, so you can fork it or push to it without publishing your settings. The repository holds only examples with placeholders.
+
+| What | Where |
+|---|---|
+| Machine settings | `~/.config/minecraft-mac-server/.env` (from `.env.example`) |
+| Profile of this Mac | `~/.config/minecraft-mac-server/site-profile.md`, with earlier copies in `profile-backups/` |
+| Allowlist and operators | The server's data folder (`MC_DATA_DIR`), because the server itself rewrites them ([ADR-012](../DECISIONS.md)) |
+| World | The data folder (`MC_DATA_DIR`), which may be any folder on this Mac |
+
+Every `make` command reads this folder. A `.env` in the repository is never read.
+
+To use another folder, set `MC_CONFIG_DIR` to its absolute path in your shell profile, so that every command finds the same one:
+
+```bash
+export MC_CONFIG_DIR="$HOME/my-settings/minecraft"
+```
+
+After changing it, run `make backup-schedule` again if you use scheduled backups: the schedule remembers the folder it was installed with.
+
+If you keep `~/.config` in a Git repository of your own, leave `minecraft-mac-server/` out of it, or keep that repository private.
+
+### Move settings from 0.0.3 or older
+
+Older releases kept `.env` and `config/site-profile.md` in the checkout. Nothing is moved by itself: `make up` stops and tells you to do this. See what would be copied, then copy it:
+
+```bash
+make settings-migrate DRY_RUN=1
+```
+
+```bash
+make settings-migrate
+```
+
+It never overwrites a file, and it leaves the old files in place. A `./` folder in `MC_DATA_DIR` or `MC_BACKUP_DIR` is written as the full path of the same folder, so no world or backup moves. Run `make preflight` afterwards. Scheduled backups fail, with a notification, from the update to 0.1.0 until you have done this. Delete the old files yourself when every checkout is on 0.1.0 or later.
+
 ## From a fresh clone to the first join
 
 Do these steps in order on a new Mac. To bring an existing world, stop after step 6 and follow [Recover from a backup](#recover-from-a-backup) instead of creating a new world. Keep any other server that runs that world stopped.
@@ -43,18 +82,14 @@ Do these steps in order on a new Mac. To bring an existing world, stop after ste
    cd minecraft-mac-server
    ```
 
-3. Create your settings file and make it readable only by you:
+3. Create your settings file. It goes in your own settings folder, outside the repository; see [Your settings folder](#your-settings-folder):
 
    ```bash
-   cp .env.example .env
+   make settings
    ```
 
-   ```bash
-   chmod 600 .env
-   ```
-
-4. Edit `.env`. Each setting is explained in the file. Keep `MC_BIND_ADDRESS=127.0.0.1`. Set `MC_BACKUP_DIR` and create that folder; see [Choose where backups go](#choose-where-backups-go). Read the [Minecraft EULA](https://www.minecraft.net/eula) and set `MINECRAFT_EULA=TRUE` only if you accept it.
-5. Create the profile of this Mac, then enter `development` or `host` in its "Mac role" row, in `config/site-profile.md`:
+4. Edit `~/.config/minecraft-mac-server/.env`. Each setting is explained in the file. Keep `MC_BIND_ADDRESS=127.0.0.1`. Set `MC_BACKUP_DIR` and create that folder; see [Choose where backups go](#choose-where-backups-go). Read the [Minecraft EULA](https://www.minecraft.net/eula) and set `MINECRAFT_EULA=TRUE` only if you accept it.
+5. Create the profile of this Mac, then enter `development` or `host` in its "Mac role" row, in `~/.config/minecraft-mac-server/site-profile.md`:
 
    ```bash
    make profile
@@ -271,7 +306,7 @@ A backup is not proven until it has been restored, so run `make restore-test` ev
 
 ## Choose where backups go
 
-The backup folder is a setting. Change it at any time in `.env`:
+The backup folder is a setting. Change it at any time in the `.env` of [your settings folder](#your-settings-folder):
 
 ```text
 MC_BACKUP_DIR=./runtime/backups

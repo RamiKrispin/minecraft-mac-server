@@ -16,8 +16,8 @@
 #   - by content: Tailscale keys, private keys, tokens of common services,
 #     written-out passwords, and packed files under another name;
 #   - the real values: the server's current RCON password, TAILSCALE_NAME, and
-#     the names and IDs in the live player files. They are read from the main
-#     checkout's .env and data folder, and are only compared.
+#     the names and IDs in the live player files. They are read from your .env
+#     and data folder, and are only compared.
 #
 # A finding is reported by rule, file, and commit. The value is NEVER printed or
 # saved. Nothing in the repository is changed.
@@ -107,7 +107,7 @@ sub by_name {
   hit('world-data', $where, $p) if $p =~ m{^(?:runtime|data)/} || $base =~ /\.(?:mca|mcr|dat|dat_old|nbt|schem)$/i || $base eq 'server.properties';
   hit('backup', $where, $p) if $p =~ m{^backups/} || $base =~ /\.(?:tar|tgz|tar\.\w+|zip|7z|gz|sha256|partial)$/i;
   hit('player-list', $where, $p) if $base =~ /^(?:whitelist|ops|usercache|banned-players|banned-ips)\.json$/i;
-  hit('log-or-profile', $where, $p) if $base =~ /\.log$/i || $p =~ m{(?:^|/)config/site-profile\.md$};
+  hit('log-or-profile', $where, $p) if $base =~ /\.log$/i || $p =~ m{(?:^|/)site-profile(?:-[0-9-]+)?\.md$};
   $p =~ $_->[1] and hit($_->[0], $where, $p) for @known;
 }
 my $sample = qr/example|sample|placeholder|sentinel|changeme|your[-_]|redacted|x{6}|0{8}|\.\.\.|from-the-shell/i;
@@ -150,6 +150,12 @@ PERL
 # known_values: "rule<TAB>value" lines for the real secrets and players.
 known_values() {
   local env="$MAIN/.env" data v
+  # The settings folder, unless the main checkout is still on 0.0.3 or older.
+  # shellcheck source=lib/settings.sh
+  if [ -f "$MAIN/scripts/lib/settings.sh" ]; then
+    . "$MAIN/scripts/lib/settings.sh"
+    env=$SETTINGS_ENV
+  fi
   [ -r "$env" ] || return 0
   v=$(sed -n 's/^TAILSCALE_NAME=//p' "$env" | tail -1 | tr -d "\r\"'")
   [ -z "$v" ] || printf 'tailscale-name\t%s\n' "$v"
@@ -231,7 +237,7 @@ scan() {
     case "$rule" in
       rcon-password | player-name | player-id)
         if [ ! -e "$T/data-found" ]; then
-          skip "$title" "The main checkout has no .env with a data folder to compare with."
+          skip "$title" "There is no .env with a data folder to compare with."
           continue
         fi
         ;;
@@ -352,6 +358,18 @@ planted "The server's real RCON password, in a sentence" rcon-password "docs/b.m
 planted "A real player's name, in any letter case" player-name "docs/b.md" "echo 'ask $P_LOW first' >docs/b.md; $commit"
 planted "A real player's ID without dashes" player-id "docs/b.md" "echo '$P_ID' | tr -d - >docs/b.md; $commit"
 planted "A real player's ID as a file name is not shown" player-id "docs/<id>.txt" "echo x >docs/$P_ID.txt; $commit"
+planted "A site profile at the top" log-or-profile "site-profile.md" "echo x >site-profile.md; $commit"
+(
+  make_repo "$T/folder" >/dev/null 2>&1 || exit 1
+  # As from 0.1.0: the settings are outside the repository.
+  mkdir -p scripts/lib "$T/folder-settings" && cp "$ROOT/scripts/lib/settings.sh" scripts/lib/ || exit 1
+  printf 'MC_DATA_DIR=%s\n' "$T/folder/runtime/data" >"$T/folder-settings/.env" && rm .env || exit 1
+  echo "I used $P_RCON today" >docs/b.md
+  export MC_CONFIG_DIR="$T/folder-settings"
+  run_scan
+  [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q '^        rcon-password: docs/b.md'
+)
+if [ $? -eq 0 ]; then pass "The real values are found through the settings folder"; else fail "The real values are found through the settings folder"; fi
 (
   make_repo "$T/public" >/dev/null 2>&1 || exit 1
   git -c user.name="$P_NAME" -c user.email=t@localhost commit -q --allow-empty -m "by $P_NAME"

@@ -39,6 +39,10 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/lifecycle-test.XXXXXX") || exit 1
 WORK="$T/repo"
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/data"
 
 PASSED=0
@@ -63,7 +67,7 @@ skip() {
 
 cleanup() {
   if [ -d "$WORK" ]; then
-    (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+    (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   rm -rf "$T"
 }
@@ -117,11 +121,11 @@ expect() {
 }
 
 set_env() {
-  local tmp="$WORK/.env.tmp"
-  grep -v "^$1=" "$WORK/.env" >"$tmp"
+  local tmp="$SETTINGS/.env.tmp"
+  grep -v "^$1=" "$SETTINGS/.env" >"$tmp"
   printf '%s=%s\n' "$1" "$2" >>"$tmp"
-  mv "$tmp" "$WORK/.env"
-  chmod 600 "$WORK/.env"
+  mv "$tmp" "$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
 }
 
 # Fresh copy of the Compose files with the test project name.
@@ -158,10 +162,11 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 REAL_BEFORE=$(real_containers)
 
-mkdir -p "$WORK/config" "$WORK/scripts" "$WORK/runtime" || exit 1
+mkdir -p "$WORK/config" "$WORK/scripts/lib" "$WORK/runtime" || exit 1
 cp "$ROOT/Makefile" "$ROOT/.env.example" "$ROOT/.gitignore" "$ROOT/VERSION" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
+cp "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
 # Stand-in preflight: the real one is tested by "make test".
 cat >"$WORK/scripts/preflight.sh" <<'EOF'
 #!/bin/bash
@@ -170,8 +175,8 @@ echo "stand-in preflight"
 exit "${STUB_PREFLIGHT_RC:-0}"
 EOF
 chmod +x "$WORK/scripts/preflight.sh" "$WORK/scripts/server.sh"
-sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|" "$ROOT/.env.example" >"$WORK/.env"
-chmod 600 "$WORK/.env"
+sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|" "$ROOT/.env.example" >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
 reset_compose
 
 say "Data folder rules for make up"
@@ -215,11 +220,11 @@ srv_env COMPOSE_FILE=compose.yaml -- up
 expect "COMPOSE_FILE in the shell is refused" 1 'COMPOSE_FILE is set' nocontainer
 srv_env COMPOSE_ENV_FILES=.env -- up
 expect "COMPOSE_ENV_FILES in the shell is refused" 1 'COMPOSE_ENV_FILES is set' nocontainer
-cp "$WORK/.env" "$T/env.saved"
+cp "$SETTINGS/.env" "$T/env.saved"
 set_env COMPOSE_PROJECT_NAME other
 srv up
 expect "COMPOSE_PROJECT_NAME in .env is refused" 1 'Compose settings in .env' nocontainer
-cp "$T/env.saved" "$WORK/.env"
+cp "$T/env.saved" "$SETTINGS/.env"
 cat >"$WORK/compose.override.yaml" <<'EOF'
 services:
   minecraft:
@@ -309,7 +314,7 @@ else
   srv stop
   expect "stop on a stopped server does nothing" 0 'nothing to stop'
 fi
-(cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 
 say ""
 say "inspect (read-only)"
@@ -447,7 +452,7 @@ if [ "$REAL_BEFORE" = "$REAL_AFTER" ]; then
 else
   fail "Real project ($REAL_PROJECT) containers unchanged" "Before: '${REAL_BEFORE}', after: '${REAL_AFTER}'."
 fi
-(cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 [ "$(test_containers)" = 0 ] && pass "No test container left behind" || fail "No test container left behind"
 
 say ""

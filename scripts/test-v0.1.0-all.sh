@@ -15,6 +15,8 @@
 #   merge        would the wave A branches merge without conflicts? Nothing is
 #                merged, and nothing is written to the repository
 #   docs         scripts/test-docs.sh         (milestone/v0.1.0/docs)
+#   settings-folder  scripts/test-settings.sh: ~/.config, the migration, and no
+#                personal data in the tracked files
 #   players      scripts/test-players.sh      (milestone/v0.1.0/players); boots a
 #                throwaway server on another port, not with --no-boot
 #   gate-health  scripts/test-gate-health.sh  (milestone/v0.1.0/gate-health):
@@ -113,7 +115,7 @@ say() { printf '%s\n' "$*" | tee -a "$RESULT"; }
 note() { say "        $1"; }
 warn() { WARNINGS=$((WARNINGS + 1)); say "  WARN  $1"; }
 row() { # row STATUS PART DETAIL
-  TABLE="$TABLE$(printf '  %-5s %-12s %s' "$1" "$2" "$3")
+  TABLE="$TABLE$(printf '  %-5s %-15s %s' "$1" "$2" "$3")
 "
 }
 rel() {
@@ -470,6 +472,7 @@ BEFORE=$(server_state)
 
 check_merge
 run_part docs docs test-docs.sh
+run_part settings-folder gate-health test-settings.sh
 if [ "$BOOT" -eq 1 ]; then
   run_part players players test-players.sh
 else
