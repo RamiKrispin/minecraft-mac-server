@@ -39,6 +39,10 @@ fi
 mkdir -p "$ROOT/tmp/test-results" || exit 1
 T=$(mktemp -d "$ROOT/tmp/lifecycle-test.XXXXXX") || exit 1
 WORK="$T/repo"
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 DATA="$WORK/runtime/data"
 
 PASSED=0
@@ -63,7 +67,7 @@ skip() {
 
 cleanup() {
   if [ -d "$WORK" ]; then
-    (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+    (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   fi
   rm -rf "$T"
 }
@@ -117,11 +121,11 @@ expect() {
 }
 
 set_env() {
-  local tmp="$WORK/.env.tmp"
-  grep -v "^$1=" "$WORK/.env" >"$tmp"
+  local tmp="$SETTINGS/.env.tmp"
+  grep -v "^$1=" "$SETTINGS/.env" >"$tmp"
   printf '%s=%s\n' "$1" "$2" >>"$tmp"
-  mv "$tmp" "$WORK/.env"
-  chmod 600 "$WORK/.env"
+  mv "$tmp" "$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
 }
 
 # Fresh copy of the Compose files with the test project name.
@@ -158,10 +162,11 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 REAL_BEFORE=$(real_containers)
 
-mkdir -p "$WORK/config" "$WORK/scripts" "$WORK/runtime" || exit 1
+mkdir -p "$WORK/config" "$WORK/scripts/lib" "$WORK/runtime" || exit 1
 cp "$ROOT/Makefile" "$ROOT/.env.example" "$ROOT/.gitignore" "$ROOT/VERSION" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
+cp "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
 # Stand-in preflight: the real one is tested by "make test".
 cat >"$WORK/scripts/preflight.sh" <<'EOF'
 #!/bin/bash
@@ -170,8 +175,8 @@ echo "stand-in preflight"
 exit "${STUB_PREFLIGHT_RC:-0}"
 EOF
 chmod +x "$WORK/scripts/preflight.sh" "$WORK/scripts/server.sh"
-sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|" "$ROOT/.env.example" >"$WORK/.env"
-chmod 600 "$WORK/.env"
+sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|" "$ROOT/.env.example" >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
 reset_compose
 
 say "Data folder rules for make up"
@@ -215,11 +220,11 @@ srv_env COMPOSE_FILE=compose.yaml -- up
 expect "COMPOSE_FILE in the shell is refused" 1 'COMPOSE_FILE is set' nocontainer
 srv_env COMPOSE_ENV_FILES=.env -- up
 expect "COMPOSE_ENV_FILES in the shell is refused" 1 'COMPOSE_ENV_FILES is set' nocontainer
-cp "$WORK/.env" "$T/env.saved"
+cp "$SETTINGS/.env" "$T/env.saved"
 set_env COMPOSE_PROJECT_NAME other
 srv up
 expect "COMPOSE_PROJECT_NAME in .env is refused" 1 'Compose settings in .env' nocontainer
-cp "$T/env.saved" "$WORK/.env"
+cp "$T/env.saved" "$SETTINGS/.env"
 cat >"$WORK/compose.override.yaml" <<'EOF'
 services:
   minecraft:
@@ -264,6 +269,19 @@ srv up
 expect "A Minecraft version other than the pin: refused and removed" 1 'FAIL  Paper build' nocontainer
 reset_compose
 
+# Who may join: each setting off, and each one missing.
+for key in ONLINE_MODE ENABLE_WHITELIST ENFORCE_WHITELIST; do
+  want='FAIL  Allowlist on and enforced'
+  [ "$key" != ONLINE_MODE ] || want='FAIL  World name world, online mode on'
+  sed "s|^      $key: .*|      $key: \"FALSE\"|" "$ROOT/compose.minecraft.yaml" >"$WORK/compose.minecraft.yaml"
+  srv up
+  expect "$key off: refused and removed" 1 "$want" nocontainer
+  sed "/^      $key: /d" "$ROOT/compose.minecraft.yaml" >"$WORK/compose.minecraft.yaml"
+  srv up
+  expect "$key missing: refused and removed" 1 "$want" nocontainer
+done
+reset_compose
+
 perl -pe 's|^    restart: unless-stopped$|    restart: unless-stopped\n    privileged: true|' "$ROOT/compose.minecraft.yaml" >"$WORK/compose.minecraft.yaml"
 srv up
 expect "A privileged container: refused and removed" 1 'FAIL  Not privileged' nocontainer
@@ -285,7 +303,7 @@ else
   expect "Gate passes, then a server that exits during startup is reported" 1 'stopped during startup'
   for line in 'PASS  Publishes only TCP 25565 on 127.0.0.1' 'PASS  Mounts only the data folder on /data' \
     'PASS  Image is the pinned image' 'PASS  Image is linux/arm64' 'PASS  Paper build' \
-    'PASS  Java 25 in the image' 'PASS  No RCON password' 'PASS  Started'; do
+    'PASS  Java 25 in the image' 'PASS  Allowlist on and enforced' 'PASS  No RCON password' 'PASS  Started'; do
     printf '%s\n' "$OUT" | grep -qF "$line" && pass "  gate: $line" || fail "  gate: $line"
   done
   st=$(docker ps -a --filter "label=com.docker.compose.project=$TEST_PROJECT" --format '{{.State}}' | head -1)
@@ -296,7 +314,7 @@ else
   srv stop
   expect "stop on a stopped server does nothing" 0 'nothing to stop'
 fi
-(cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 
 say ""
 say "inspect (read-only)"
@@ -389,6 +407,43 @@ reset_compose
 ) && pass "wait_healthy counts only restarts that happen during the wait" ||
   fail "wait_healthy counts only restarts that happen during the wait"
 
+# After the start: the running server's own server.properties. Stand-ins for the
+# container, so no server runs. A server that would let anyone in is stopped.
+say ""
+say "Online mode and the allowlist after the start (stand-in server)"
+# started TEXT: writes server.properties and runs the after-start checks. Sets
+# OUT and RC; OUT has "STOPPED" when the server was stopped.
+started() {
+  mkdir -p "$DATA"
+  if [ "$1" = none ]; then rm -f "$DATA/server.properties"; else printf "$1" >"$DATA/server.properties"; fi
+  OUT=$(
+    # shellcheck source=server.sh
+    . "$WORK/scripts/server.sh"
+    SRV_CID=cid SRV_DATA=$DATA SRV_BIND=127.0.0.1 SRV_TIMEOUT=60
+    wait_healthy() { ST_STARTED=now ST_NAME=stand-in; }
+    check_live_ports() { :; }
+    read_running_versions() { RUN_JAVA=25 RUN_MINECRAFT=x RUN_PAPER_FULL=x; }
+    check_running_versions() { :; }
+    clean_stop() { echo STOPPED; }
+    wait_and_report up
+  )
+  RC=$?
+}
+started 'online-mode=true\nwhite-list=true\nenforce-whitelist=true\n'
+expect "All three on: ready" 0 '^ready: '
+started 'online-mode = TRUE \r\nwhite-list: true\r\nenforce-whitelist=true\r\n'
+expect "Other spellings the server accepts: ready" 0 '^ready: '
+for key in online-mode white-list enforce-whitelist; do
+  started "online-mode=true\\nwhite-list=true\\nenforce-whitelist=true\\n$key=false\\n"
+  expect "$key=false: refused" 2 "server.properties has: $key=false"
+  case "$OUT" in *STOPPED*) pass "  the server is stopped" ;; *) fail "  the server is stopped" ;; esac
+done
+started 'online-mode=true\nenforce-whitelist=true\n#white-list=true\n'
+expect "white-list missing: refused and stopped" 2 'white-list=\(not set\)'
+started none
+expect "server.properties missing: refused and stopped" 2 'could not be read'
+case "$OUT" in *STOPPED*ready:* | *ready:*) fail "  ready is not printed" ;; *) pass "  ready is not printed" ;; esac
+
 say ""
 say "The real server"
 REAL_AFTER=$(real_containers)
@@ -397,7 +452,7 @@ if [ "$REAL_BEFORE" = "$REAL_AFTER" ]; then
 else
   fail "Real project ($REAL_PROJECT) containers unchanged" "Before: '${REAL_BEFORE}', after: '${REAL_AFTER}'."
 fi
-(cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+(cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
 [ "$(test_containers)" = 0 ] && pass "No test container left behind" || fail "No test container left behind"
 
 say ""

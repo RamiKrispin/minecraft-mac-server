@@ -79,3 +79,27 @@
 **Why:** The monthly tier covers damage noticed late, the `pre-upgrade` backups make rollback possible, and log rotation keeps container logs from filling the disk. An off-device copy would add a tool, an encryption key to manage, and a second destination.
 
 **Consequence:** Known limit until the off-device copy exists: losing both the Mac and the backup destination loses the world.
+
+## ADR-011 — Health check on demand first
+
+**Decision (2026-12-22):** 0.1.0 adds `make health`, run by the operator. The 15-minute LaunchAgent with notifications moves to 0.2.0.
+
+**Why:** In 0.1.0 the only player sits at the Mac, and a failed scheduled backup already shows a notification. A second background job is worth its upkeep once other people depend on the server.
+
+**Consequence:** Until 0.2.0, nobody is told by the Mac when the server itself is unhealthy.
+
+## ADR-012 — The allowlist lives in the server's data folder
+
+**Decision (2026-12-22):** The allowlist and the operator list are the server's own `whitelist.json` and `ops.json`, changed only through the `make player-*` and `make op-*` commands, which use RCON inside the container.
+
+**Why:** Both files are already in every backup and move with the world. Player names stay out of Git and `.env`, and there is one source of truth.
+
+**Consequence:** Changing the list needs a running server. Never set `WHITELIST` or `OPS` for the image, because it would then change the same files at start.
+
+## ADR-013 — Personal settings live in ~/.config, outside the repository
+
+**Decision (2026-12-24):** `.env` and `site-profile.md` live in `~/.config/minecraft-mac-server/`. `MC_CONFIG_DIR` names another folder. A `.env` in the repository is never read. The repository ships only examples with placeholders.
+
+**Why:** The operator keeps the settings of every application under `~/.config`, and the repository is public: anyone can fork it, and no commit can carry someone's settings.
+
+**Consequence:** All checkouts and worktrees on a Mac share one set of settings, so the backup lock lives in that folder too. Settings of 0.0.3 or older are copied only by `make settings-migrate`, never silently, and the old files stay. The allowlist and operator list stay in the data folder (ADR-012), also outside Git, because the server rewrites them.

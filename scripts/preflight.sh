@@ -12,9 +12,9 @@
 # The default run is READ-ONLY: its only writes are short-lived temporary
 # files, removed before it exits. One of them is a small probe file in the backup
 # folder, the only way to know that a drive or NAS share really accepts writes.
-# Only --write-profile writes repository files:
-# config/site-profile.md, and a copy of the previous one under
-# runtime/profile-backups/ (both ignored by Git).
+# Only --write-profile writes files that stay: site-profile.md, and a copy of
+# the previous one under profile-backups/, both in the settings folder
+# (scripts/lib/settings.sh), outside the repository.
 #
 # .env and .env.example are parsed as text and are never sourced.
 #
@@ -60,15 +60,17 @@ PF_MIN_OVERHEAD_MIB=1024
 PF_ENGINE_MATCH_LOW_PCT=90    # engine below this share of DOCKER_VM_MEMORY: WARN
 PF_ENGINE_MATCH_HIGH_PCT=105  # engine above this share: WARN
 
+# This Mac's settings, outside the repository (SETTINGS_ENV, SETTINGS_PROFILE).
+# shellcheck source=lib/settings.sh
+. "$PF_ROOT/scripts/lib/settings.sh" || exit 1
+PROFILE_BACKUP_DIR="$SETTINGS_DIR/profile-backups"
+
 # --- Files, relative to the repository root ---------------------------------
 
-ENV_FILE_REL=.env
 ENV_EXAMPLE_REL=.env.example
 VERSIONS_REL=config/versions.env
 BACKUP_DEST_REL=scripts/lib/backup-dest.sh   # destination checks, shared with "make backup"
-PROFILE_REL=config/site-profile.md
 PROFILE_TEMPLATE_REL=config/site-profile.example.md
-PROFILE_BACKUP_REL=runtime/profile-backups
 PROFILE_BACKUP_KEEP=10        # "make profile" keeps this many backups
 PROFILE_SECTION="## Detected by preflight"
 
@@ -622,7 +624,8 @@ EOF
   fi
 }
 
-# git_ignored PATH (relative to the repository root)
+# git_ignored PATH (absolute, or relative to the repository root). A path
+# outside the repository gives 2, which no caller treats as a problem.
 # 0: ignored and not tracked. 1: tracked or not ignored. 2: cannot tell.
 git_ignored() {
   local tracked rc=0
@@ -691,7 +694,7 @@ env_get() {
         PF_ENV_COUNT=$((PF_ENV_COUNT + 1))
         ;;
     esac
-  done <"$PF_ROOT/$ENV_FILE_REL"
+  done <"$SETTINGS_ENV"
 }
 
 # Reports lines that are not KEY=VALUE, by line number only: the content of a
@@ -706,7 +709,7 @@ check_env_lines() {
     matches "$line" "$blank_re" && continue
     matches "$line" "$setting_re" && continue
     fail "Settings: line $n of .env is not in KEY=VALUE form (no leading spaces, 'export', or spaces around '=')"
-  done <"$PF_ROOT/$ENV_FILE_REL"
+  done <"$SETTINGS_ENV"
 }
 
 # env_value_format_ok VALUE: the format documented in .env.example.
@@ -1048,13 +1051,13 @@ file_mode() {
 # .env holds machine settings and must be readable by its owner only.
 check_env_mode() {
   local mode
-  mode=$(file_mode "$PF_ROOT/$ENV_FILE_REL") && is_uint "$mode" || {
+  mode=$(file_mode "$SETTINGS_ENV") && is_uint "$mode" || {
     warn "Settings: the permissions of .env could not be read"
     return
   }
   if [ $((8#$mode & 8#077)) -ne 0 ]; then
     fail "Settings: .env can be read by other users (mode $mode)"
-    note "Run 'chmod 600 .env'."
+    note "Run 'chmod 600' on it: $(settings_show "$SETTINGS_ENV")"
   else
     pass "Settings: .env is readable by its owner only (mode $mode)"
   fi
@@ -1096,8 +1099,8 @@ check_pins() {
       fail "Version pin $key is set in your shell and would override $VERSIONS_REL"
       note "Run 'unset $key'."
     fi
-    if [ -r "$PF_ROOT/$ENV_FILE_REL" ] &&
-      grep -Eq "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:]" "$PF_ROOT/$ENV_FILE_REL"; then
+    if [ -r "$SETTINGS_ENV" ] &&
+      grep -Eq "^[[:space:]]*(export[[:space:]]+)?$key[[:space:]]*[=:]" "$SETTINGS_ENV"; then
       bad=1
       fail "Version pin $key is set in .env and would override $VERSIONS_REL"
       note "Delete the $key line from .env. Pins change only in $VERSIONS_REL."
@@ -1129,18 +1132,23 @@ check_env() {
     note "Restore .env.example from Git."
     return
   fi
-  if [ ! -f "$PF_ROOT/$ENV_FILE_REL" ]; then
-    fail "Settings: .env not found"
-    note "Run 'cp .env.example .env' in the repository root, then fill in the required values."
+  if ! settings_ready "$PF_ROOT"; then
+    fail "Settings: $SETTINGS_WHY"
+    note "$SETTINGS_FIX"
     return
   fi
-  if [ ! -r "$PF_ROOT/$ENV_FILE_REL" ]; then
+  if [ ! -r "$SETTINGS_ENV" ]; then
     fail "Settings: .env is not readable. Fix its file permissions."
     return
   fi
-  git_ignored "$ENV_FILE_REL"
+  git_ignored "$SETTINGS_ENV"
   if [ $? -eq 1 ]; then
     fail "Settings: .env is tracked or not ignored by Git. It holds machine settings: fix .gitignore."
+  fi
+  pass "Settings folder: $(settings_show)"
+  if [ -f "$PF_ROOT/.env" ] && ! [ "$PF_ROOT/.env" -ef "$SETTINGS_ENV" ]; then
+    warn "Settings: this checkout also holds an old .env, which nothing reads any more"
+    note "Delete it once every checkout is on 0.1.0 or later, so nobody edits the wrong file."
   fi
   check_env_mode
   check_env_lines
@@ -1252,7 +1260,7 @@ function esc(s,   i, c, out) {
 
 # Reads the role row. Sets PF_ROLE and prints nothing.
 detect_profile_role() {
-  local file="$PF_ROOT/$PROFILE_REL" out
+  local file="$SETTINGS_PROFILE" out
   PF_ROLE=unknown
   if [ ! -f "$file" ]; then
     PF_ROLE=no-profile
@@ -1412,27 +1420,32 @@ check_profile_role() {
     development | host) pass "Mac role: $PF_ROLE" ;;
     blank)
       fail "Site profile: the Mac role is empty"
-      note "Enter development or host in the 'Mac role' row of config/site-profile.md."
+      note "Enter development or host in the 'Mac role' row of site-profile.md."
       ;;
     invalid)
       fail "Site profile: the 'Mac role' row is missing, repeated, or not exactly development or host"
-      note "Keep one row: | Mac role | development |  (or host), in config/site-profile.md."
+      note "Keep one row: | Mac role | development |  (or host), in site-profile.md."
       ;;
-    *) fail "Site profile: config/site-profile.md could not be read" ;;
+    *) fail "Site profile: site-profile.md could not be read" ;;
   esac
 }
 
 # Default run: validates the profile and reports differences. Writes nothing.
 check_profile() {
-  local file="$PF_ROOT/$PROFILE_REL" reason state label value changed=0 shown=""
+  local file="$SETTINGS_PROFILE" reason state label value changed=0 shown=""
+  if [ "$PF_ROLE" = "no-profile" ] && [ -f "$PF_ROOT/config/site-profile.md" ]; then
+    fail "Site profile: site-profile.md not found in the settings folder, so the Mac role is unknown"
+    note "This checkout still holds an old one. Run 'make settings-migrate' to copy it."
+    return
+  fi
   if [ "$PF_ROLE" = "no-profile" ]; then
-    fail "Site profile: config/site-profile.md not found, so the Mac role is unknown"
+    fail "Site profile: site-profile.md not found, so the Mac role is unknown"
     note "Run 'make profile' to create it, then enter development or host in the 'Mac role' row."
     return
   fi
-  git_ignored "$PROFILE_REL"
+  git_ignored "$SETTINGS_PROFILE"
   if [ $? -eq 1 ]; then
-    fail "Site profile: config/site-profile.md is tracked or not ignored by Git. Fix .gitignore."
+    fail "Site profile: site-profile.md is tracked or not ignored by Git. Fix .gitignore."
   fi
   check_profile_role
   [ -r "$file" ] || return
@@ -1487,7 +1500,7 @@ EOF
 # starts with the time, so sorting by name sorts by age. Sets PF_PRUNED.
 PF_PRUNED=0
 profile_prune_backups() {
-  local dir="$PF_ROOT/$PROFILE_BACKUP_REL" name="" total=0 drop=0 path
+  local dir="$PROFILE_BACKUP_DIR" name="" total=0 drop=0 path
   local backup_re='^site-profile-[0-9]{8}-[0-9]{6}-[0-9]+\.md$'
   PF_PRUNED=0
   [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
@@ -1516,24 +1529,27 @@ profile_write_error() {
 # Writes the detected rows. Never touches the role, the operator inputs, or any
 # other line. Creates the profile from the template if it is missing.
 profile_write() {
-  local file="$PF_ROOT/$PROFILE_REL" template="$PF_ROOT/$PROFILE_TEMPLATE_REL"
+  local file="$SETTINGS_PROFILE" template="$PF_ROOT/$PROFILE_TEMPLATE_REL"
   local source reason state label value changed=0 backup="" exists=0 rc=0
 
-  [ ! -L "$file" ] || { profile_write_error "config/site-profile.md is a symbolic link"; return 1; }
+  [ -z "$SETTINGS_ERROR" ] || { profile_write_error "$SETTINGS_ERROR"; return 1; }
+  [ ! -L "$file" ] || { profile_write_error "site-profile.md is a symbolic link"; return 1; }
   if [ -e "$file" ]; then
     [ -f "$file" ] && [ -r "$file" ] && [ -w "$file" ] ||
-      { profile_write_error "config/site-profile.md is not a readable, writable file"; return 1; }
+      { profile_write_error "site-profile.md is not a readable, writable file"; return 1; }
     exists=1
     source=$file
   else
     [ -r "$template" ] || { profile_write_error "the template config/site-profile.example.md is missing"; return 1; }
+    [ ! -f "$PF_ROOT/config/site-profile.md" ] ||
+      { profile_write_error "this checkout still holds an old one; run 'make settings-migrate' to copy it first"; return 1; }
     source=$template
   fi
-  git_ignored "$PROFILE_REL" || rc=$?
-  [ "$rc" -ne 1 ] || { profile_write_error "config/site-profile.md is tracked or not ignored by Git"; return 1; }
+  git_ignored "$SETTINGS_PROFILE" || rc=$?
+  [ "$rc" -ne 1 ] || { profile_write_error "site-profile.md is tracked or not ignored by Git"; return 1; }
   rc=0
-  git_ignored "$PROFILE_BACKUP_REL/probe.md" || rc=$?
-  [ "$rc" -ne 1 ] || { profile_write_error "$PROFILE_BACKUP_REL/ is not ignored by Git"; return 1; }
+  git_ignored "$PROFILE_BACKUP_DIR/probe.md" || rc=$?
+  [ "$rc" -ne 1 ] || { profile_write_error "profile-backups/ is not ignored by Git"; return 1; }
 
   profile_prepare || { profile_write_error "no temporary directory could be created"; return 1; }
   if ! reason=$(profile_table validate "$source"); then
@@ -1558,9 +1574,9 @@ profile_write() {
     return 0
   fi
 
-  mkdir -p "$PF_ROOT/$PROFILE_BACKUP_REL" 2>/dev/null ||
-    { profile_write_error "$PROFILE_BACKUP_REL/ could not be created"; return 1; }
-  PF_NEW_PROFILE=$(mktemp "$PF_ROOT/$PROFILE_BACKUP_REL/.new-profile.XXXXXX" 2>/dev/null) ||
+  (umask 077 && mkdir -p "$PROFILE_BACKUP_DIR") 2>/dev/null ||
+    { profile_write_error "the settings folder or its profile-backups/ could not be created"; return 1; }
+  PF_NEW_PROFILE=$(mktemp "$PROFILE_BACKUP_DIR/.new-profile.XXXXXX" 2>/dev/null) ||
     { PF_NEW_PROFILE=""; profile_write_error "no working file could be created"; return 1; }
   # Copy first so the new file keeps the old file's permissions.
   cp -p "$source" "$PF_NEW_PROFILE" 2>/dev/null &&
@@ -1569,27 +1585,27 @@ profile_write() {
     { profile_write_error "the new content could not be prepared"; return 1; }
 
   if [ "$exists" -eq 1 ]; then
-    backup="$PROFILE_BACKUP_REL/site-profile-$(date +%Y%m%d-%H%M%S)-$$.md"
-    cp -p "$file" "$PF_ROOT/$backup" 2>/dev/null && cmp -s "$file" "$PF_ROOT/$backup" ||
+    backup="$PROFILE_BACKUP_DIR/site-profile-$(date +%Y%m%d-%H%M%S)-$$.md"
+    cp -p "$file" "$backup" 2>/dev/null && cmp -s "$file" "$backup" ||
       { profile_write_error "the previous profile could not be backed up"; return 1; }
   fi
   mv -f "$PF_NEW_PROFILE" "$file" 2>/dev/null ||
-    { profile_write_error "config/site-profile.md could not be replaced"; return 1; }
+    { profile_write_error "site-profile.md could not be replaced"; return 1; }
   PF_NEW_PROFILE=""
 
   if [ "$exists" -eq 1 ]; then
-    printf '  PASS  Profile updated: %d detected row(s) written to %s\n' "$changed" "$PROFILE_REL"
-    note "Previous copy: $backup"
+    printf '  PASS  Profile updated: %d detected row(s) written to %s\n' "$changed" "$(settings_show "$SETTINGS_PROFILE")"
+    note "Previous copy: $(settings_show "$backup")"
     profile_prune_backups
     [ "$PF_PRUNED" -eq 0 ] ||
       note "Removed $PF_PRUNED older backup(s); the newest $PROFILE_BACKUP_KEEP are kept."
   else
-    printf '  PASS  Profile created from the template: %s\n' "$PROFILE_REL"
+    printf '  PASS  Profile created from the template: %s\n' "$(settings_show "$SETTINGS_PROFILE")"
   fi
 }
 
 profile_write_main() {
-  printf 'Minecraft host preflight: writing the detected rows of %s\n' "$PROFILE_REL"
+  printf 'Minecraft host preflight: writing the detected rows of %s\n' "$(settings_show "$SETTINGS_PROFILE")"
   printf 'No Mac setting is changed.\n\n'
   detect_platform
   case "$PF_PLATFORM" in
@@ -1603,7 +1619,7 @@ profile_write_main() {
     development | host) ;;
     *)
       printf '  WARN  The Mac role is not set to development or host\n'
-      note "Enter it in the 'Mac role' row of config/site-profile.md."
+      note "Enter it in the 'Mac role' row of site-profile.md."
       ;;
   esac
 }

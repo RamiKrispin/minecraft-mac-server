@@ -1,7 +1,9 @@
 # Thin wrappers. Only up and data-init start the server, through the start gate
 # in scripts/server.sh.
 # restore-test starts only a separate private test server (scripts/restore-test.sh).
-# Only "profile" writes repository files (config/site-profile.md and its backup).
+# No target writes repository files. "settings", "settings-migrate", and "profile"
+# write this Mac's own files in the settings folder: ~/.config/minecraft-mac-server,
+# or MC_CONFIG_DIR (scripts/lib/settings.sh).
 # Only "backup-schedule" and "backup-unschedule" add or remove a per-user
 # LaunchAgent (~/Library/LaunchAgents), without sudo.
 # Only "host-power" changes a Mac setting (AC power sleep and restart, with sudo),
@@ -12,13 +14,17 @@
 
 # "config" and "versions" must be phony: config/ is also a directory.
 .PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
+.PHONY: health settings settings-migrate
 
 VERSIONS_FILE := config/versions.env
 
 help:
 	@echo "Targets:"
 	@echo "  make preflight  Check whether this Mac is ready (scripts/preflight.sh)"
-	@echo "  make profile    Write the detected rows of config/site-profile.md"
+	@echo "  make settings   Show the settings folder (~/.config/minecraft-mac-server, or MC_CONFIG_DIR) and create a missing .env in it"
+	@echo "  make settings-migrate  Copy the .env and profile of an older release from this checkout (FROM=<folder>: another one)"
+	@echo "                  'make settings-migrate DRY_RUN=1' shows what would be copied"
+	@echo "  make profile    Write the detected rows of site-profile.md in the settings folder"
 	@echo "  make test       Test preflight and host-power in temporary folders (results in tmp/test-results/)"
 	@echo "  make host-power Set sleep never and restart after power failure on a host Mac (sudo)"
 	@echo "                  'make host-power DRY_RUN=1' shows the change and applies nothing"
@@ -27,6 +33,7 @@ help:
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
 	@echo "  make inspect    Read-only report on the data folder, the world, and the server"
+	@echo "  make health     Read-only check of the running server and its backups (PASS, WARN, or FAIL)"
 	@echo "  make backup     Back up the world and settings to MC_BACKUP_DIR, check it, prune old ones"
 	@echo "                  'make backup LABEL=pre-upgrade-v0.0.4' names one that is never pruned"
 	@echo "  make backups    List the backups, their versions, and whether they are intact"
@@ -37,12 +44,23 @@ help:
 	@echo "                          'make backup-schedule DRY_RUN=1' shows it and installs nothing"
 	@echo "  make backup-unschedule  Remove the schedule; keeps every backup"
 	@echo "  make backup-schedule-status  Read-only: installed, loaded, and the last scheduled result"
+	@echo "  make players    Read-only: the allowlist, the operators, and who is online"
+	@echo "  make player-add NAME=<name>     Let a Java account join (running server)"
+	@echo "  make player-remove NAME=<name>  Take it off the allowlist, with operator rights; disconnects it"
+	@echo "  make op-add NAME=<name>         Make an allowlisted player an operator"
+	@echo "  make op-remove NAME=<name>      Take operator rights away"
 	@echo "  make config     Validate the Compose configuration without starting anything"
 	@echo "  make versions   Print the pinned versions ($(VERSIONS_FILE))"
 	@echo "  make help       Show this help (default)"
 
 preflight:
 	@./scripts/preflight.sh
+
+settings:
+	@./scripts/settings.sh init
+
+settings-migrate:
+	@./scripts/settings.sh migrate $(if $(DRY_RUN),--dry-run) $(if $(FROM),--from "$(FROM)")
 
 profile:
 	@./scripts/preflight.sh --write-profile
@@ -55,18 +73,18 @@ test:
 # overriding a version pin.
 config:
 	@test -f compose.yaml || { echo "error: compose.yaml not found in the repository root." >&2; exit 1; }
-	@test -f .env || { echo "error: .env not found. Run 'cp .env.example .env', then fill in the required values." >&2; exit 1; }
+	@. ./scripts/lib/settings.sh; settings_ready . || { echo "error: $$SETTINGS_WHY" >&2; echo "$$SETTINGS_FIX" >&2; exit 1; }
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
-	@for key in $$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' $(VERSIONS_FILE)); do \
-		if printenv "$$key" >/dev/null || grep -Eq "^[[:space:]]*(export[[:space:]]+)?$$key[[:space:]]*[=:]" .env; then \
+	@. ./scripts/lib/settings.sh; for key in $$(sed -n 's/^\([A-Z0-9_]*\)=.*/\1/p' $(VERSIONS_FILE)); do \
+		if printenv "$$key" >/dev/null || grep -Eq "^[[:space:]]*(export[[:space:]]+)?$$key[[:space:]]*[=:]" "$$SETTINGS_ENV"; then \
 			echo "error: $$key is set in your shell or .env and would override the pin in $(VERSIONS_FILE). Remove it." >&2; \
 			exit 1; \
 		fi; \
 	done
-	@docker compose config --quiet
+	@. ./scripts/lib/settings.sh; settings_compose config --quiet
 	@echo "Compose configuration is valid."
 
-# Refuses unless the Mac role in config/site-profile.md is host. DRY_RUN=1 shows
+# Refuses unless the Mac role in site-profile.md is host. DRY_RUN=1 shows
 # the change only. (A "--dry-run" after make would be read as make's own -n.)
 host-power:
 	@./scripts/host-power.sh $(if $(DRY_RUN),--dry-run)
@@ -87,6 +105,10 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# Health (scripts/healthcheck.sh). Read-only, and only when you run it (ADR-011).
+health:
+	@./scripts/healthcheck.sh
 
 # Backups (scripts/backup.sh). The server may be running or stopped.
 .PHONY: backup backups backup-verify
@@ -119,6 +141,32 @@ restore-test:
 
 restore:
 	@./scripts/restore.sh
+
+# Players (scripts/players.sh, ADR-012). NAME counts only when it is given on the
+# make command line, never from the shell's environment. It is passed on as plain
+# text through the environment, so neither make nor the shell runs any part of it.
+ifeq ($(origin NAME),command line)
+override NAME := $(value NAME)
+else
+override NAME :=
+endif
+export NAME
+
+.PHONY: players player-add player-remove op-add op-remove
+players:
+	@./scripts/players.sh list
+
+player-add:
+	@./scripts/players.sh add "$$NAME"
+
+player-remove:
+	@./scripts/players.sh remove "$$NAME"
+
+op-add:
+	@./scripts/players.sh op-add "$$NAME"
+
+op-remove:
+	@./scripts/players.sh op-remove "$$NAME"
 
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }

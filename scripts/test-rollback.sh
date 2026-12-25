@@ -1,10 +1,12 @@
 #!/bin/bash
-# Rollback rehearsal for v0.0.3 (plan step 5.3), on a disposable copy only.
+# Rollback rehearsal (written for v0.0.3, plan step 5.3), on a disposable copy only.
 #
 # Usage:
 #   scripts/test-rollback.sh                 newest stable Paper build of the
 #                                            pinned Minecraft as the "upgrade"
 #   scripts/test-rollback.sh --build N       Paper build N as the "upgrade"
+#   scripts/test-rollback.sh --port N        port N and a 1 GB heap in the copy,
+#                                            so your server can keep running
 #
 # It follows "Roll back an upgrade" in docs/08-operations.md, in a temporary
 # copy of the repository with its own Compose project name and a disposable
@@ -22,8 +24,8 @@
 #
 # Your world, your backup folder, and your settings are never touched. Only the
 # line MINECRAFT_EULA=TRUE is read from your .env. It needs 127.0.0.1:25565
-# free (stop your server first, or run it through scripts/test-v0.0.3.sh
-# --stop-server), the pinned image, and the internet to download the newer
+# free (stop your server first, or run it through scripts/test-v0.1.0-all.sh
+# --stop-server) unless --port names another port, the pinned image, and the internet to download the newer
 # Paper build.
 #
 # Results: printed and saved under tmp/test-results/rollback-<time>.txt.
@@ -34,14 +36,21 @@
 set -u
 export LC_ALL=C
 
-usage() { sed -n '3,6p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,9p' "$0" | sed 's/^# \{0,1\}//'; }
 
 NEW_BUILD=""
+PORT=25565
 while [ $# -gt 0 ]; do
   case "$1" in
     --build)
       [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "error: --build needs a build number" >&2; exit 2; }
       NEW_BUILD=$2
+      shift
+      ;;
+    --port)
+      [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]{3,4}$ ]] && [ "$2" -ge 1024 ] && [ "$2" -le 65535 ] ||
+        { echo "error: --port needs a port from 1024 to 65535" >&2; exit 2; }
+      PORT=$2
       shift
       ;;
     -h | --help) usage; exit 0 ;;
@@ -75,6 +84,14 @@ PROJECT="mcms-rb-$$"
 SIGN_A="before upgrade $$"
 SIGN_B="after upgrade $$"
 WORK="$T/repo"
+# Your real settings file, looked up before this script switches to its own.
+# shellcheck source=lib/settings.sh
+. "$ROOT/scripts/lib/settings.sh" || exit 1
+REAL_ENV=$SETTINGS_ENV
+# The settings folder of the copies. Exported, so nothing here reads yours.
+SETTINGS="$T/settings"
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$SETTINGS" || exit 1
 PIN_IMAGE=$(sed -n 's/^MINECRAFT_IMAGE=//p' config/versions.env)
 PIN_MC=$(sed -n 's/^MINECRAFT_VERSION=//p' config/versions.env)
 PIN_PAPER=$(sed -n 's/^PAPER_BUILD=//p' config/versions.env)
@@ -88,7 +105,7 @@ note() { say "        $1"; }
 check() { if [ "$1" -eq 0 ]; then pass "$2"; else fail "$2" "${3:-}"; fi; }
 
 cleanup() {
-  [ -d "$WORK" ] && (cd "$WORK" && docker compose down --remove-orphans >/dev/null 2>&1)
+  [ -d "$WORK" ] && (cd "$WORK" && docker compose --env-file "$SETTINGS/.env" down --remove-orphans >/dev/null 2>&1)
   chmod -R u+w "${T:?}" 2>/dev/null
   rm -rf "${T:?}"
 }
@@ -141,7 +158,7 @@ place_sign() { # place_sign X WORDS
 }
 set_paper() { sed -i '' "s/^PAPER_BUILD=.*/PAPER_BUILD=$1/" "$WORK/config/versions.env"; }
 
-say "Rollback rehearsal (v0.0.3 step 5.3): $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD), $(date '+%Y-%m-%d %H:%M %Z')"
+say "Rollback rehearsal: $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD), $(date '+%Y-%m-%d %H:%M %Z')"
 say "Pins: Minecraft $PIN_MC, Paper build $PIN_PAPER"
 
 # --- Preconditions --------------------------------------------------------------------
@@ -149,7 +166,7 @@ say "Pins: Minecraft $PIN_MC, Paper build $PIN_PAPER"
 say ""
 say "=== Preconditions"
 EULA=FALSE
-for f in "$ROOT/.env" "$MAIN/.env"; do
+for f in "$REAL_ENV" "$ROOT/.env" "$MAIN/.env"; do
   if [ -f "$f" ]; then
     sed -n 's/^MINECRAFT_EULA=//p' "$f" | tail -1 | tr -d '\r' | grep -qix true && EULA=TRUE
     break
@@ -160,8 +177,8 @@ if ! docker info >/dev/null 2>&1; then
   why="Docker Desktop is not running"
 elif [ "$EULA" != TRUE ]; then
   why="the Minecraft EULA is not accepted: set MINECRAFT_EULA=TRUE in .env yourself"
-elif nc -z -G 2 127.0.0.1 25565 >/dev/null 2>&1; then
-  why="something listens on 127.0.0.1:25565 (your server?): run make stop, or use scripts/test-v0.0.3.sh --stop-server"
+elif nc -z -G 2 127.0.0.1 "$PORT" >/dev/null 2>&1; then
+  why="something listens on 127.0.0.1:$PORT (your server?): run make stop, or name another port with --port"
 elif ! docker image inspect "$PIN_IMAGE" >/dev/null 2>&1; then
   why="the pinned image is not present (nothing is pulled here)"
 fi
@@ -204,9 +221,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then echo "stand-in preflight"; exit 0; fi
 STUB
 chmod +x "$WORK/scripts/"*.sh
 sed -e 's|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|' -e 's|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=./runtime/backups|' \
-  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$WORK/.env"
-chmod 600 "$WORK/.env"
-printf '| Mac role | development |\n' >"$WORK/config/site-profile.md"
+  -e 's|^MC_HEAP_SIZE=.*|MC_HEAP_SIZE=2G|' -e 's|^MINECRAFT_EULA=.*|MINECRAFT_EULA=TRUE|' .env.example >"$SETTINGS/.env"
+chmod 600 "$SETTINGS/.env"
+printf '| Mac role | development |\n' >"$SETTINGS/site-profile.md"
+if [ "$PORT" -ne 25565 ]; then
+  # Only the port on this Mac changes; the start gate of the copy expects it.
+  sed -i '' "s/published: \"25565\"/published: \"$PORT\"/" "$WORK/compose.minecraft.yaml"
+  sed -i '' 's/\$SRV_BIND:\$SRV_PORT/$SRV_BIND:'"$PORT"'/g' "$WORK/scripts/server.sh"
+  sed -i '' 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' "$SETTINGS/.env"
+fi
 if ! grep -qx "name: $PROJECT" "$WORK/compose.yaml"; then
   fail "the copy has its own Compose project name"
   finish

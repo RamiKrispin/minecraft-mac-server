@@ -38,7 +38,9 @@ BK_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 # shellcheck source=lib/archive.sh
 . "$BK_DIR/lib/archive.sh"
 
-BK_LOCK="$SRV_ROOT/runtime/.backup-lock"
+# In the settings folder, because every checkout that shares the settings backs
+# up the same server.
+BK_LOCK="$SETTINGS_DIR/.backup-lock"
 BK_TOKEN_FILE=/tmp/mcms-backup-save-off     # inside the container, not in /data
 BK_TIMER_S=900                # the timer in the container turns saving on again after this
 BK_RCON_TIMEOUT=30
@@ -109,7 +111,7 @@ backup_dir_value() {
   if [ -n "${MC_BACKUP_DIR:-}" ]; then
     BK_VALUE=$MC_BACKUP_DIR
   else
-    BK_VALUE=$(sed -n 's/^MC_BACKUP_DIR=//p' .env 2>/dev/null | tail -1 | tr -d '\r')
+    BK_VALUE=$(sed -n 's/^MC_BACKUP_DIR=//p' "$SETTINGS_ENV" 2>/dev/null | tail -1 | tr -d '\r')
   fi
 }
 
@@ -568,7 +570,7 @@ EOT
 
 cmd_list() {
   local names plan mac_id n manifest tier sum bad=0 count=0 other
-  [ -f .env ] || refuse ".env not found" "Run 'cp .env.example .env', then fill in the required values." || return 1
+  settings_ready "$SRV_ROOT" || refuse "$SETTINGS_WHY" "$SETTINGS_FIX" || return 1
   find_destination || return 1
   printf 'Backups in %s (read-only)\n\n' "$(show_path "$BK_DEST")"
   names=$(ar_list "$BK_DEST")

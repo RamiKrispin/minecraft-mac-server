@@ -29,8 +29,13 @@ This repository is the single source of truth for building and operating a priva
 8. [Security](docs/07-security.md)
 9. [Operations](docs/08-operations.md)
 10. [Troubleshooting](docs/09-troubleshooting.md)
-11. [Implementation roadmap](ai/IMPLEMENTATION_PLAN.md)
-12. [Instructions for coding agents](AGENTS.md)
+11. [Maintenance](docs/10-maintenance.md)
+12. [Implementation roadmap](ai/IMPLEMENTATION_PLAN.md)
+13. [Instructions for coding agents](AGENTS.md)
+
+## Use it for your own server
+
+Clone or fork the repository; it holds no personal settings. `make settings` creates yours in `~/.config/minecraft-mac-server/`, outside the repository (`MC_CONFIG_DIR` picks another folder). Then follow [From a fresh clone to the first join](docs/08-operations.md#from-a-fresh-clone-to-the-first-join).
 
 ## Repository layout
 

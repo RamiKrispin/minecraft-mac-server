@@ -58,10 +58,18 @@ A repository scan finds no Tailscale auth keys, Floodgate private keys, `.env`, 
 
 ## AT-14 Cross-Mac restore
 
-**Given** a backup taken on the development Mac of a world containing a recognizable test sign, **when** a second Apple Silicon Mac clones the repository fresh, creates `.env` from `.env.example`, passes preflight, and restores that backup, **then**:
+**Given** a backup taken on the development Mac of a world containing a recognizable test sign, **when** a second Apple Silicon Mac clones the repository fresh, creates its settings with `make settings`, passes preflight, and restores that backup, **then**:
 
 - The server starts and the test sign is present.
 - The running Java, Minecraft, Paper, and plugin versions match the backup's version manifest, and the archive passes its checksum.
 - The allowlist and operator list are unchanged.
 - The backup contained no `.env` file, and no machine-specific settings were committed to Git (repeat AT-13).
 - After the move, the old host refuses to start the world because its profile no longer marks it as the active host.
+
+## AT-15 Approved Java login on the Mac
+
+**Given** the server running and the operator's Java account on the allowlist, **when** the operator joins `localhost` from Minecraft Java Edition of the pinned version on the same Mac, **then** the account joins, can move and place a block, leaves, and joins again. The server log confirms both joins. `online-mode` is `true` throughout.
+
+## AT-16 No access from a second device
+
+From another device on the same home network that can reach the Mac, TCP 25565 on the Mac's home network address does not open while the server is up. Connection refused or a timeout passes. An allowlist rejection means the connection reached the server and fails this test. On the Mac, the game port listens on `127.0.0.1` only and 25575 is not published. Applies until 0.2.0 enables home network play.

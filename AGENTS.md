@@ -20,7 +20,7 @@ Read, in order, before any work: `PROJECT_CHARTER.md`, `DECISIONS.md`, this file
 - **Runtime:** Paper on Java 25, in Docker Compose on Docker Desktop (ADR-001, ADR-002). Docker Desktop starts at sign-in and the server uses `restart: unless-stopped`.
 - **Power recovery:** FileVault stays on, with no automatic login. After a power outage the Mac restarts automatically (`pmset autorestart 1`) and the operator unlocks it by hand (ADR-006).
 - **Machine roles:** the MacBook Pro is the development Mac (disposable worlds, loopback only). The host Mac is named in each Mac's local profile, never in shared files.
-- **Machine-specific settings** (bind address, data and backup folders, heap size, Docker VM memory, Tailscale name) live only in the Git-ignored `.env` and `config/site-profile.md`. Document every setting in `.env.example`. No hardcoded IP addresses, usernames, or absolute paths in scripts.
+- **Machine-specific settings** (bind address, data and backup folders, heap size, Docker VM memory, Tailscale name) live only in `.env` and `site-profile.md` in the settings folder, outside the repository: `~/.config/minecraft-mac-server`, or `MC_CONFIG_DIR` (ADR-013). Scripts find it only through `scripts/lib/settings.sh`. Tests always set their own `MC_CONFIG_DIR`. Document every setting in `.env.example`. No hardcoded IP addresses, usernames, or absolute paths in scripts.
 - **Data between Macs** moves only through backup files: stop, back up, copy, restore. No shared live data folder, NAS mount, or sync tool for the live world.
 - **One live server per world.** Never run the same world on two Macs at once.
 - **RCON** stays enabled inside the container for consistent backups, with a generated password. Never publish port 25575 on the Mac.

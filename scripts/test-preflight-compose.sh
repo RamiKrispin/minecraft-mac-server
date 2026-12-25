@@ -51,23 +51,27 @@ compose_pid=$!
 
 # --- The setting, with the real preflight on this Mac ------------------------
 
-[ "$(cat VERSION)" = 0.0.3 ] && pass "Release is 0.0.3" || fail "Release is 0.0.3"
+# MC_BACKUP_DIR is required from 0.0.3, so later releases keep these checks.
+[ "$(printf '0.0.3\n%s\n' "$(cat VERSION)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 0.0.3 ] &&
+  pass "Release is 0.0.3 or later" || fail "Release is 0.0.3 or later"
 
 COPY="$T/copy"
-mkdir -p "$COPY/scripts/lib" "$COPY/config"
+SETTINGS="$T/settings"         # the settings folder of the copy, never yours
+export MC_CONFIG_DIR="$SETTINGS"
+mkdir -p "$COPY/scripts/lib" "$COPY/config" "$SETTINGS"
 cp .env.example .gitignore VERSION "$COPY/"
 cp scripts/preflight.sh "$COPY/scripts/"
-cp scripts/lib/backup-dest.sh "$COPY/scripts/lib/"
+cp scripts/lib/backup-dest.sh scripts/lib/settings.sh "$COPY/scripts/lib/"
 cp config/versions.env "$COPY/config/"
-sed 's/^| Mac role |.*/| Mac role | development |/' config/site-profile.example.md >"$COPY/config/site-profile.md"
+sed 's/^| Mac role |.*/| Mac role | development |/' config/site-profile.example.md >"$SETTINGS/site-profile.md"
 git -C "$COPY" init -q
 
 # backup_case NAME VALUE TEXT: the report must contain TEXT. Only the backup
 # lines are judged, because other lines depend on this Mac's own settings.
 backup_case() {
   local out
-  sed "s|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=$2|" "$COPY/.env.example" >"$COPY/.env"
-  chmod 600 "$COPY/.env"
+  sed "s|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=$2|" "$COPY/.env.example" >"$SETTINGS/.env"
+  chmod 600 "$SETTINGS/.env"
   out=$("$COPY/scripts/preflight.sh" 2>&1)
   if printf '%s\n' "$out" | grep -qF -- "$3"; then
     pass "$1"

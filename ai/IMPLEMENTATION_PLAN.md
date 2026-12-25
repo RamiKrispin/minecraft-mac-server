@@ -6,7 +6,7 @@
 
 - **Scope.** Any Apple Silicon Mac running a supported macOS release. Intel Macs, Linux, and Windows are out of scope.
 - **Roles.** A *development Mac* builds and tests the setup with disposable worlds and loopback-only access. A *host Mac* runs the world players keep. Today the MacBook Pro is the development Mac. The host Mac is chosen per machine in its local profile, not in this plan.
-- **Shared setup in Git, machine settings outside it.** Compose files, scripts, server and plugin configuration templates, and the version pins live in Git and are the same on every Mac. Anything specific to one Mac lives in the Git-ignored `.env` and `config/site-profile.md`: the bind address, data and backup folders, Java heap size, Docker VM memory, and Tailscale name. Every setting is documented in `.env.example`. Scripts contain no hardcoded IP addresses, usernames, or absolute paths.
+- **Shared setup in Git, machine settings outside it.** Compose files, scripts, server and plugin configuration templates, and the version pins live in Git and are the same on every Mac. Anything specific to one Mac lives in `.env` and `site-profile.md` in the settings folder outside the repository (`~/.config/minecraft-mac-server`, ADR-013): the bind address, data and backup folders, Java heap size, Docker VM memory, and Tailscale name. Every setting is documented in `.env.example`. Scripts contain no hardcoded IP addresses, usernames, or absolute paths.
 - **Data never goes in Git.** Worlds, backups, `.env`, and secrets such as the Floodgate key stay Git-ignored. Backups live on an external drive or NAS.
 - **Data moves between Macs only through backup files.** Stop the server, take a backup, copy it to the other Mac, and restore. Do not share a live data folder between Macs through a NAS or a sync tool.
 - **One live server per world.** Never run the same world on two Macs at the same time. A move ends with the old host stopped and its data no longer used for play.
@@ -37,7 +37,7 @@
 | Release | Tests |
 |---|---|
 | **0.0.1–0.0.3** | AT-01 Compose validation, AT-02 persistent world, AT-03 clean shutdown, AT-10 backup integrity (including a scheduled run, the version manifest, and a visible failure for an unavailable destination), and AT-11 isolated restore. Add an upgrade rollback check using the pre-upgrade backup. |
-| **0.1.0** | AT-05 allowlist denial and AT-13 repository and secrets scan. Add two MVP checks for an approved Java login on the Mac and denial from a second device. |
+| **0.1.0** | AT-05 allowlist denial and AT-13 repository and secrets scan. Add AT-15 approved Java login on the Mac and AT-16 no access from a second device. |
 | **0.1.1** | AT-14 cross-Mac restore (new): fresh clone and setup on a second Mac, restore of a backup from the development Mac, matching versions and allowlist, and no start of the world on the old host. Repeat AT-13 to confirm no machine-specific settings were committed. |
 | **0.2.0** | AT-04 Java LAN join, AT-08 no public exposure (extended with the paired LAN-on, Tailscale-off check; an allowlist rejection counts as a failure), AT-09 Bedrock join, and AT-12 resource limits. Repeat allowlist and backup/restore checks with cross-play enabled. |
 | **0.3.0** | AT-06 approved Tailscale join and AT-07 unauthorized Tailscale denial. Repeat the public exposure check and test remote Bedrock access when enabled. |

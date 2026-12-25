@@ -22,8 +22,11 @@
 #   - Nothing starts on trust. The gate refuses any Compose override, runs
 #     preflight, creates the container without starting it, and inspects the
 #     real container: only TCP 25565 on the bind address, the pinned image and
-#     versions, the bridge network, and exactly the configured data folder on
-#     /data. Any failure removes the container before it ever runs.
+#     versions, the bridge network, exactly the configured data folder on /data,
+#     and online mode and the allowlist on. Any failure removes the container
+#     before it ever runs.
+#   - Once the server is up, its own server.properties must say that online
+#     mode, the allowlist, and its enforcement are on. If not, it is stopped.
 #   - Never more than one running container on a data folder.
 #
 # Secrets: the resolved configuration is read into a variable and never
@@ -41,6 +44,10 @@ set -u
 export LC_ALL=C
 
 SRV_ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd -P) || exit 1
+
+# Where this Mac's settings are (SETTINGS_ENV), outside the repository.
+# shellcheck source=lib/settings.sh
+. "$SRV_ROOT/scripts/lib/settings.sh" || exit 1
 
 SRV_SERVICE=minecraft
 SRV_WORLD=world               # must match LEVEL in compose.minecraft.yaml (checked on the container)
@@ -116,8 +123,8 @@ check_overrides() {
     fi
   done
   # Compose also reads COMPOSE_* settings from .env.
-  if [ -f .env ]; then
-    names=$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\(COMPOSE_[A-Za-z0-9_]*\)[[:space:]]*[=:].*/\2/p' .env | sort -u | tr '\n' ' ')
+  if [ -f "$SETTINGS_ENV" ]; then
+    names=$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\(COMPOSE_[A-Za-z0-9_]*\)[[:space:]]*[=:].*/\2/p' "$SETTINGS_ENV" | sort -u | tr '\n' ' ')
     if [ -n "$names" ]; then
       fail "Compose settings in .env: ${names% }"
       note "Remove them from .env. They would change which files or project Compose uses."
@@ -159,14 +166,14 @@ resolve_config() {
     return 1
   fi
   [ -f compose.yaml ] || refuse "compose.yaml not found in the repository root" || return 1
-  [ -f .env ] || refuse ".env not found" "Run 'cp .env.example .env', then fill in the required values." || return 1
-  if ! SRV_CONFIG=$(docker compose config 2>/dev/null) || [ -z "$SRV_CONFIG" ]; then
+  settings_ready "$SRV_ROOT" || refuse "$SETTINGS_WHY" "$SETTINGS_FIX" || return 1
+  if ! SRV_CONFIG=$(settings_compose config 2>/dev/null) || [ -z "$SRV_CONFIG" ]; then
     # --quiet prints only the error, which names a setting, never its value.
-    err=$(docker compose config --quiet 2>&1 | head -3)
+    err=$(settings_compose config --quiet 2>&1 | head -3)
     refuse "The Compose configuration is not valid" "$err" "Run 'make config' and 'make preflight'."
     return 1
   fi
-  services=$(docker compose config --services 2>/dev/null | tr '\n' ' ')
+  services=$(settings_compose config --services 2>/dev/null | tr '\n' ' ')
   if [ "$services" != "$SRV_SERVICE " ]; then
     refuse "Compose defines services other than '$SRV_SERVICE': ${services% }" "Only the Minecraft server belongs in this project."
     return 1
@@ -463,7 +470,7 @@ EOF
   fi
 
   # Variables: values of the version settings only; names for the rest.
-  env=$(docker inspect --format '{{range .Config.Env}}{{$k := index (split . "=") 0}}{{if or (eq $k "VERSION") (eq $k "PAPER_BUILD") (eq $k "TYPE") (eq $k "LEVEL") (eq $k "JAVA_VERSION") (eq $k "ONLINE_MODE") (eq $k "ENABLE_RCON")}}{{.}}{{else}}{{$k}}{{end}}{{println}}{{end}}' "$cid" 2>/dev/null)
+  env=$(docker inspect --format '{{range .Config.Env}}{{$k := index (split . "=") 0}}{{if or (eq $k "VERSION") (eq $k "PAPER_BUILD") (eq $k "TYPE") (eq $k "LEVEL") (eq $k "JAVA_VERSION") (eq $k "ONLINE_MODE") (eq $k "ENABLE_WHITELIST") (eq $k "ENFORCE_WHITELIST") (eq $k "ENABLE_RCON")}}{{.}}{{else}}{{$k}}{{end}}{{println}}{{end}}' "$cid" 2>/dev/null)
   envval() { printf '%s\n' "$env" | sed -n "s/^$1=//p" | tail -1; }
   if [ "$(envval TYPE)" = PAPER ] && [ "$(envval VERSION)" = "$PIN_MINECRAFT" ] && [ "$(envval PAPER_BUILD)" = "$PIN_PAPER" ]; then
     pass "Paper build $PIN_PAPER for Minecraft $PIN_MINECRAFT, as pinned"
@@ -486,6 +493,13 @@ EOF
     note "The container has LEVEL=$(envval LEVEL), ONLINE_MODE=$(envval ONLINE_MODE), ENABLE_RCON=$(envval ENABLE_RCON)."
     bad=1
   fi
+  if [ "$(envval ENABLE_WHITELIST)" = TRUE ] && [ "$(envval ENFORCE_WHITELIST)" = TRUE ]; then
+    pass "Allowlist on and enforced"
+  else
+    fail "Allowlist on and enforced"
+    note "The container has ENABLE_WHITELIST=$(envval ENABLE_WHITELIST), ENFORCE_WHITELIST=$(envval ENFORCE_WHITELIST). Both must be TRUE in compose.minecraft.yaml."
+    bad=1
+  fi
   names=$(printf '%s\n' "$env" | sed 's/=.*//')
   if printf '%s\n' "$names" | grep -Eq '^RCON_PASSWORD(_FILE)?$'; then
     fail "No RCON password in the container settings"
@@ -506,6 +520,33 @@ check_live_ports() {
     pass "Listening only on $SRV_BIND:$SRV_PORT (TCP)"
   else
     refuse "Listening only on $SRV_BIND:$SRV_PORT (TCP)" "Docker published: ${live:-nothing}"
+  fi
+}
+
+# Prints the value of KEY in a server.properties file, in lower case. The last
+# line wins, as it does for the server.
+property_value() { # property_value FILE KEY
+  sed -n "s/^[[:space:]]*$2[[:space:]]*[=:][[:space:]]*//p" "$1" 2>/dev/null |
+    tail -1 | tr -d '\r' | sed 's/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]'
+}
+
+# Who may join, as the running server itself has it: the image writes
+# server.properties from the container settings at every start, and the server
+# rewrites it when someone types "whitelist off". A missing value is a failure.
+check_access_properties() { # check_access_properties DATA-FOLDER
+  local file="$1/server.properties" key value off=""
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    refuse "Online mode and the allowlist are on in the running server" "Its server.properties could not be read."
+    return 1
+  fi
+  for key in online-mode white-list enforce-whitelist; do
+    value=$(property_value "$file" "$key")
+    [ "$value" = true ] || off="$off $key=${value:-(not set)}"
+  done
+  if [ -z "$off" ]; then
+    pass "Online mode and the allowlist are on in the running server"
+  else
+    refuse "Online mode and the allowlist are on in the running server" "server.properties has:$off. Each must be true."
   fi
 }
 
@@ -696,7 +737,7 @@ timeout_setting() {
 gate_and_start() {
   local mode=$1 out rc
   section "Container (created, checked, then started)"
-  out=$(docker compose create --force-recreate --quiet-pull "$SRV_SERVICE" 2>&1)
+  out=$(settings_compose create --force-recreate --quiet-pull "$SRV_SERVICE" 2>&1)
   rc=$?
   find_container || return 1
   if [ "$rc" -ne 0 ] || [ -z "$SRV_CID" ]; then
@@ -750,6 +791,11 @@ wait_and_report() { # wait_and_report MODE [BASE]
     note "The server was stopped."
     return 2
   fi
+  if ! check_access_properties "$SRV_DATA"; then
+    note "Players who are not approved could join. Stopping it."
+    clean_stop "$SRV_CID"
+    return 2
+  fi
   since=$ST_STARTED
   read_running_versions "$SRV_CID" "$since"
   if ! check_running_versions; then
@@ -797,6 +843,10 @@ cmd_up() {
         if [ "$ST_HEALTH" = healthy ]; then
           pass "Healthy"
           check_live_ports "$SRV_CID" || return 1
+          if ! check_access_properties "$SRV_DATA"; then
+            note "The server is still running. Run 'make stop', then 'make up', which turns them on again."
+            return 1
+          fi
           read_running_versions "$SRV_CID" "$ST_STARTED"
           check_running_versions || return 1
           printf '\nready: Java %s, Minecraft %s, Paper %s, on %s:%s (%s, already running)\n' \
@@ -966,7 +1016,7 @@ cmd_inspect() {
   for f in $SRV_OVERRIDE_FILES; do
     { [ -e "$f" ] || [ -L "$f" ]; } && overrides="$overrides $f"
   done
-  if [ -f .env ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_[A-Za-z0-9_]*[[:space:]]*[=:]' .env; then
+  if [ -f "$SETTINGS_ENV" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_[A-Za-z0-9_]*[[:space:]]*[=:]' "$SETTINGS_ENV"; then
     overrides="$overrides COMPOSE_*(.env)"
   fi
   if [ -n "$overrides" ]; then
@@ -976,8 +1026,10 @@ cmd_inspect() {
     fail "The docker command was not found"
     return 0
   fi
-  if [ ! -f .env ]; then
-    fail ".env not found"
+  printf '  Settings:      %s\n' "$(settings_show)"
+  if ! settings_ready "$SRV_ROOT"; then
+    fail "$SETTINGS_WHY"
+    note "$SETTINGS_FIX"
     return 0
   fi
   if ! resolve_config >/dev/null 2>&1; then

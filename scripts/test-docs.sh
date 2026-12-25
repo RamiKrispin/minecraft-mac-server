@@ -5,10 +5,15 @@
 # Usage: scripts/test-docs.sh
 #
 # - Every relative link points at a file, and every #anchor at a heading.
-# - Every "make <target>" in docs/08-operations.md exists in the Makefile. A
-#   target planned for a later sub-milestone is SKIP until its code merges.
-# - The backup, recovery, rollback, security, and troubleshooting topics exist.
-# - No home folder path or private IP address is written into the docs.
+# - Every "make <target>" in the operator docs (05, 07 to 10) exists in the
+#   Makefile. A target planned for a later sub-milestone is SKIP until its code
+#   merges.
+# - The commands 0.1.0 adds are documented, with NAME= where they need it.
+# - The setup, player, health, backup, recovery, security, troubleshooting, and
+#   maintenance topics exist.
+# - The game version players are told to install matches config/versions.env.
+# - No doc tells the operator to turn online mode off or open the bind address.
+# - No home folder path or private IP address is written into the operator docs.
 #
 # Results are printed and saved under tmp/test-results/ (ignored by Git).
 # Exit 0: no check failed (SKIP allowed). Exit 1: at least one FAIL.
@@ -31,8 +36,10 @@ skip() { skips=$((skips + 1)); say "SKIP  $1"; }
 OPS=docs/08-operations.md
 SEC=docs/07-security.md
 TRB=docs/09-troubleshooting.md
+CLI=docs/05-player-clients.md
+MNT=docs/10-maintenance.md
 # Documented commands whose code may not have merged yet.
-PLANNED=" backup backups backup-verify restore-test restore backup-schedule backup-unschedule update "
+PLANNED=" backup backups backup-verify restore-test restore backup-schedule backup-unschedule update players player-add player-remove op-add op-remove health "
 
 # GitHub-style anchors of every heading in a file, ignoring fenced code.
 anchors() {
@@ -56,7 +63,7 @@ for file in README.md docs/*.md; do
   if [ -z "$bad" ]; then pass "links in $file"; else fail "links in $file:$bad"; fi
 done
 
-for target in $(grep -oE '(^|`)make [a-z][a-z-]*' "$OPS" | sed 's/.*make //' | sort -u); do
+for target in $(sed 's/`make [a-z-]*\*`//g' "$CLI" "$SEC" "$OPS" "$TRB" "$MNT" | grep -oE '(^ *|`)make [a-z][a-z-]*' | sed 's/.*make //' | sort -u); do
   if grep -q "^$target:" Makefile; then
     pass "make $target exists"
   else
@@ -70,6 +77,23 @@ done
 heading() { # file, heading text
   if grep -Eq "^#+ $2\$" "$1"; then pass "$1 has \"$2\""; else fail "$1 lacks \"$2\""; fi
 }
+for text in 'make players`' 'make player-add NAME=' 'make player-remove NAME=' 'make op-add NAME=' 'make op-remove NAME=' 'make health`'; do
+  if grep -Fq "$text" "$OPS"; then pass "$OPS documents ${text%\`}"; else fail "$OPS does not document ${text%\`}"; fi
+done
+
+heading "$CLI" "Join from Java Edition on this Mac"
+heading "$CLI" "Install the matching version"
+heading "$OPS" "From a fresh clone to the first join"
+heading "$OPS" "Players and the allowlist"
+heading "$OPS" "Operators"
+heading "$OPS" "Check the server's health"
+heading "$SEC" "Who can join"
+heading "$TRB" "Connection refused"
+heading "$TRB" "Not whitelisted"
+heading "$TRB" "Version mismatch"
+heading "$TRB" "Session and sign-in errors"
+heading "$MNT" "Every week"
+heading "$MNT" "Every month"
 heading "$OPS" "Choose where backups go"
 heading "$OPS" "Back up"
 heading "$OPS" "Scheduled backups"
@@ -81,10 +105,23 @@ heading "$SEC" "What backups leave out"
 heading "$TRB" "\`make backup\` fails"
 heading "$TRB" "A scheduled backup failed"
 
+pin=$(sed -n 's/^MINECRAFT_VERSION=//p' config/versions.env)
+if [ -n "$pin" ] && grep -Fq "release $pin**" "$CLI"; then
+  pass "$CLI tells players to install $pin, the pinned Minecraft version"
+else
+  fail "$CLI does not tell players to install the pinned Minecraft version (${pin:-no pin found})"
+fi
+other=$(grep -noE '(version|Version|release|is \*\*|a|server) \**2[6-9]\.[0-9]+' "$CLI" "$TRB" | grep -vE "[^0-9.]$pin\$" | tr '\n' ' ')
+if [ -z "$other" ]; then pass "no other game version in $CLI and $TRB"; else fail "another game version than $pin at: $other"; fi
+
+# Every mention of online-mode=false must be a "never" rule.
+unsafe=$(grep -niE 'online-mode=false|ONLINE_MODE=FALSE|MC_BIND_ADDRESS=0\.0\.0\.0' "$CLI" "$SEC" "$OPS" "$TRB" "$MNT" | grep -vi 'never' | cut -d: -f1,2 | tr '\n' ' ')
+if [ -z "$unsafe" ]; then pass "no doc suggests turning online mode off or listening on every address"; else fail "unsafe advice at: $unsafe"; fi
+
 private='/Users/[A-Za-z0-9]|(^|[^0-9.])(192\.168|10\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+'
-found=$(grep -nE "$private" "$OPS" "$SEC" "$TRB" | cut -d: -f1,2 | tr '\n' ' ')
+found=$(grep -nE "$private" "$CLI" "$OPS" "$SEC" "$TRB" "$MNT" | cut -d: -f1,2 | tr '\n' ' ')
 if [ -z "$found" ]; then
-  pass "no home folder path or private IP address in the three operator docs"
+  pass "no home folder path or private IP address in the operator docs"
 else
   fail "home folder path or private IP address at: $found"
 fi
