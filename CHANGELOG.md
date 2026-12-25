@@ -2,7 +2,7 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
-## 0.1.0 - unreleased
+## 0.1.0 - 2026-12-24
 
 Play on the Mac: join from Minecraft: Java Edition on the Mac that runs the server, with an allowlist, operator commands, and a health check. Your settings now live outside the repository.
 
