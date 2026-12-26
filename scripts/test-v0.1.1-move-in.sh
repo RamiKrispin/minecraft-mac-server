@@ -36,6 +36,9 @@ EXPECTED='Load a backup in a separate server|With real servers|With a real test 
 
 trap 'trap "" INT TERM; kill $(jobs -p) 2>/dev/null; wait; echo; echo "Stopped. No result."; exit 130' INT TERM
 
+# shellcheck source=lib/test-boot-lock.sh
+. scripts/lib/test-boot-lock.sh || exit 1
+
 suite() { # suite NAME SCRIPT [ARG...]
   local name=$1 script=$2 start=$SECONDS rc
   shift 2
@@ -44,15 +47,19 @@ suite() { # suite NAME SCRIPT [ARG...]
   printf '%s %s\n' "$rc" "$((SECONDS - start))" >"$LOGS/$name.rc"
 }
 
+# The restore suite counts every restore test server on this Mac, so it runs in the
+# lane that boots servers, and holds the lock against the other worktrees.
+restore_locked() { boot_lock && suite restore test-restore.sh --no-boot; boot_unlock; }
+
 say "Merge check: move-in (v0.1.1), $(date '+%Y-%m-%d %H:%M %Z')"
 say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD), $(git status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
 say ""
 echo "Running 9 suites, up to four at a time. Nothing is printed until they end ..."
 
-(suite move-in-servers test-move-in.sh --part boot) &
+(suite move-in-servers test-move-in.sh --part boot; restore_locked) &
 (suite move-in-basic test-move-in.sh --part basic; suite move-in-gates test-move-in.sh --part gates) &
 (suite move-in-network test-move-in.sh --part net; suite move-in-stops test-move-in.sh --part stops) &
-(suite restore test-restore.sh --no-boot; suite docs test-docs.sh; suite secrets test-secrets.sh; suite play-block test-play-block.sh --no-boot) &
+(suite docs test-docs.sh; suite secrets test-secrets.sh; suite play-block test-play-block.sh --no-boot) &
 wait
 
 bad=0 passed=0
