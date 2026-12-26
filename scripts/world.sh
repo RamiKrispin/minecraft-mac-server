@@ -24,6 +24,8 @@ WD_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 . "$WD_DIR/server.sh" || exit 1
 # shellcheck source=lib/recover-common.sh
 . "$WD_DIR/lib/recover-common.sh" || exit 1
+# shellcheck source=lib/move-transfer.sh
+. "$WD_DIR/lib/move-transfer.sh" || exit 1
 
 wd_claim() {
   local id
@@ -108,7 +110,32 @@ $traces
 EOT
   fi
   printf '\n  Next: %s\n' "$(ws_next)"
+  [ "$WS_STATUS" != ok ] || wd_old_mac
   return 0
+}
+
+# On the old Mac: how the files get to the new one, and Remote Login. After
+# "handed-off" there is no other command on this Mac that shows it.
+wd_old_mac() {
+  local f attempt=$WS_ATTEMPT found=""
+  case "$WS_STATE" in retired | handed-off) ;; *) return 0 ;; esac
+  if [ "$WS_STATE" = handed-off ]; then
+    for f in "$WS_MOVE_DIR"/mcms-*.handoff; do
+      [ -f "$f" ] && ws_read_handoff "$f" && [ "$(ws_doc_get attempt)" = "$attempt" ] || continue
+      found=${f%.handoff}
+    done
+    if [ -n "$found" ]; then
+      mt_show "$found"
+    else
+      printf '\n'
+      warn "The handoff file is not in the move folder: run 'make move-out' again, as before, to write it"
+    fi
+  fi
+  if mt_remote_login_on; then
+    printf '\n'
+    warn "Remote Login is on, on this Mac: others on your network can reach its sign-in"
+    note "Turn it off when the files have arrived, unless you use it otherwise ($MT_SHARING)."
+  fi
 }
 
 wd_main() {

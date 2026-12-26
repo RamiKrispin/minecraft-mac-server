@@ -96,8 +96,8 @@
 # Where they are: make move-out puts the archive, its .sha256 file, and the
 # handoff file in <settings folder>/move (WS_MOVE_DIR). make move-in copies them
 # to MC_BACKUP_DIR. The world waits in <data folder>.incoming-<attempt> on the
-# new Mac, and in <data folder>.moved-<time> on the old one. Any of these counts
-# as a trace of a move (ws_move_traces).
+# new Mac, and in <data folder>.moved-<time>-<attempt> on the old one. Any of
+# these counts as a trace of a move (ws_move_traces).
 # ---------------------------------------------------------------------------
 #
 # Uses SETTINGS_DIR (settings.sh) and ar_mac_id (archive.sh): source those first.
@@ -563,7 +563,7 @@ ws_next() {
     active) printf "Run 'make up' to start the server." ;;
     creating) printf "Run 'make data-init' again to finish it." ;;
     setup-incomplete | placing) printf "Run 'make move-in' again, as before, to finish the move." ;;
-    retired) printf "Run 'make move-out' again, as before, to finish the move." ;;
+    retired) printf "Run 'make move-out' again, as before, to finish the move, or 'make move-cancel' to give it up." ;;
     handed-off) printf "Finish on the new Mac with 'make move-in'. This Mac must not run the world again." ;;
     aborted) printf "To move a world here, start again with 'make move-prepare'." ;;
   esac

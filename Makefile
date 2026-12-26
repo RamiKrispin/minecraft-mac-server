@@ -33,6 +33,9 @@ help:
 	@echo "  make world-recover  Emergency only, when the other Mac is lost or the record is damaged: repair the record,"
 	@echo "                  or restore BACKUP=<file>, and let this Mac run the world"
 	@echo "  make move-status  Read-only: may this Mac run its world, and the next step of a move"
+	@echo "  make move-out TO=<code> SIGN=\"X Y Z\" SIGN_TEXT=\"words\"   Old Mac: prove a backup, then give"
+	@echo "                  the world up for the Mac that printed the code (DRY_RUN=1 changes nothing)"
+	@echo "  make move-cancel  Old Mac: take the world back (after the handoff: RELEASE=<file>)"
 	@echo "  make up         Start the server through the start gate, wait until it is ready"
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
@@ -120,6 +123,16 @@ world-claim:
 
 move-status:
 	@./scripts/world.sh status
+
+# The old Mac's side of a move (scripts/move-out.sh). It reads TO, SIGN,
+# SIGN_TEXT, RELEASE, and DRY_RUN from the environment; make passes its
+# command-line variables there.
+.PHONY: move-out move-cancel
+move-out:
+	@./scripts/move-out.sh out
+
+move-cancel:
+	@./scripts/move-out.sh cancel
 
 # Health (scripts/healthcheck.sh). Read-only, and only when you run it (ADR-011).
 health:
