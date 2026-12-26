@@ -62,6 +62,23 @@ rt_cleanup() {
   fi
 }
 
+# Test servers of this checkout whose run was killed, so that it could not clean
+# up: they would hold the memory this run needs. Only a container that this script
+# made, that sees only a folder of this checkout's tmp/, and whose run has ended.
+rt_remove_stale() {
+  local id project src
+  for id in $(docker ps -a -q --filter "label=com.docker.compose.project" --filter "name=^mcms-restore-[0-9]+-" 2>/dev/null); do
+    project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$id" 2>/dev/null)
+    [[ "$project" =~ ^mcms-restore-[0-9]+$ ]] && ! kill -0 "${project##*-}" 2>/dev/null || continue
+    src=$(docker inspect --format '{{range .Mounts}}{{.Source}}{{println}}{{end}}' "$id" 2>/dev/null | sed '/^$/d')
+    case "$src" in *$'\n'*) continue ;; "$SRV_ROOT"/tmp/restore-test.??????/data) ;; *) continue ;; esac
+    docker rm -f "$id" >/dev/null 2>&1 || continue
+    docker network rm "${project}_default" >/dev/null 2>&1
+    rm -rf "${src%/data}"
+    info "Removed a test server that an interrupted run left behind"
+  done
+}
+
 # Every container of the real project, with its state and start time.
 live_state() {
   local id
@@ -210,6 +227,7 @@ rt_run() {
   esac
   project_name_only || return 1
   RT_LIVE_PROJECT=$SRV_PROJECT
+  rt_remove_stale
   rt_check_memory || return 1
   load_pins || return 1
   mkdir -p "$SRV_ROOT/tmp" || return 1

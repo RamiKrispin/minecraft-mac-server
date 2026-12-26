@@ -42,6 +42,10 @@ help:
 	@echo "  make backup-verify BACKUP=<file>  Check one backup file by file"
 	@echo "  make restore-test  Prove the newest backup (or BACKUP=<file>) loads, in a separate private server"
 	@echo "  make restore BACKUP=<file>  Put a backup back as the live world; keeps the current folder"
+	@echo "  make move-prepare  New Mac: start a move to this Mac, and print the code that the old Mac needs"
+	@echo "  make move-in FROM=<user>@<old-mac>.local   New Mac: fetch the files of the move, check them, and put"
+	@echo "                  the world in place (BACKUP=<file>: from a drive or folder; DRY_RUN=1 changes nothing)"
+	@echo "  make move-abort  New Mac: give the move up, and write the release file for the old Mac"
 	@echo "  make backup-schedule    Back up every 6 hours while the server runs (a LaunchAgent, no sudo)"
 	@echo "                          'make backup-schedule DRY_RUN=1' shows it and installs nothing"
 	@echo "  make backup-unschedule  Remove the schedule; keeps every backup"
@@ -180,3 +184,16 @@ op-remove:
 versions:
 	@test -f $(VERSIONS_FILE) || { echo "error: $(VERSIONS_FILE) not found. It is the tracked file that records the version pins." >&2; exit 1; }
 	@grep -Ev '^[[:space:]]*(#|$$)' $(VERSIONS_FILE)
+
+# The new Mac's side of a move (scripts/move-in.sh, ADR-014). It reads FROM,
+# BACKUP, and DRY_RUN from the environment; make passes its command-line
+# variables there.
+.PHONY: move-prepare move-in move-abort
+move-prepare:
+	@./scripts/move-in.sh prepare
+
+move-in:
+	@./scripts/move-in.sh in
+
+move-abort:
+	@./scripts/move-in.sh abort
