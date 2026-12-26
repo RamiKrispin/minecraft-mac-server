@@ -1,6 +1,6 @@
 #!/bin/bash
 # Merge check for milestone/v0.1.1/move-out: the old Mac's side of a move, and
-# every existing suite it touches, with one command. About 7 minutes.
+# every existing suite it touches, with one command. About 10 minutes.
 #
 # Usage:  scripts/test-v0.1.1-move-out.sh
 #
@@ -51,11 +51,12 @@ say ""
 echo "Running 12 suites, three at a time. Nothing is printed until they end ..."
 
 # The suites that boot a server share one lane, so there is never more than one
-# test server next to yours.
+# test server next to yours. The restore suite boots none here, but counts every
+# container of a restore test on this Mac, so it waits for them in the same lane.
 boot_lock || { say "FAIL  Another suite's test server did not end in time"; exit 1; }
-(suite server test-move-out.sh --boot-only; suite play-block test-play-block.sh) &
+(suite server test-move-out.sh --boot-only; suite play-block test-play-block.sh; suite restore test-restore.sh --no-boot) &
 (suite move test-move-out.sh --no-boot) &
-(suite lifecycle test-lifecycle.sh; suite health test-health.sh; suite restore test-restore.sh --no-boot
+(suite lifecycle test-lifecycle.sh; suite health test-health.sh
  suite backup test-backup.sh --no-boot; suite schedule test-backup-schedule.sh --no-launchd
  suite compose test-compose-runtime.sh; suite settings test-settings.sh; suite docs test-docs.sh; suite secrets test-secrets.sh) &
 wait
