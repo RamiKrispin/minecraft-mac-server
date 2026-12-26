@@ -9,8 +9,9 @@
 # Through make:  make world-claim | make move-status
 #
 # "claim" writes a record only when there is none, the data folder holds a saved
-# world, nothing from a move between Macs is here, and the operator types that no
-# other Mac runs this world. It never replaces a record, also not a damaged one,
+# world, nothing from a move between Macs is here, no backup of this Mac names its
+# world (then the record was lost: make world-recover), and the operator types that
+# no other Mac runs this world. It never replaces a record, also not a damaged one,
 # and it does not touch the world or the server, which may be running.
 #
 # Exit code: 0 done (status: always), 1 refused or failed, 2 usage error.
@@ -21,6 +22,8 @@ set -u
 WD_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P) || exit 1
 # shellcheck source=server.sh
 . "$WD_DIR/server.sh" || exit 1
+# shellcheck source=lib/recover-common.sh
+. "$WD_DIR/lib/recover-common.sh" || exit 1
 
 wd_claim() {
   local id
@@ -46,6 +49,13 @@ wd_claim() {
   world_state "$SRV_DATA"
   if [ "$SRV_STATE" != world ]; then
     refuse_state_for_up
+    return 1
+  fi
+  # A new ID would make "make restore" refuse the backups that name this world.
+  if [ -n "$(rc_own_backups "$(backup_dir_path)" "$(ar_mac_id)")" ]; then
+    refuse "This Mac had a record before: its backups name their world" \
+      "The record was lost. 'make world-claim' is only for a setup from before 0.1.1." \
+      "If no other Mac will run this world, 'make world-recover' writes the record again, for the same world."
     return 1
   fi
   pass "No record yet, and a saved world at $(show_path "$SRV_DATA")/$SRV_WORLD"
@@ -78,6 +88,10 @@ wd_status() {
       printf '  Last step started: %s\n' "$WS_STEP"
     fi
     printf '  Last change:       %s\n' "$WS_UPDATED"
+    if rc_recovered >/dev/null; then
+      warn "$(rc_recovered)"
+      note "The other Mac must never run this world again. Do not start its server if it turns up."
+    fi
   fi
   if check_overrides >/dev/null 2>&1 && resolve_config >/dev/null 2>&1; then
     printf '  Data folder:       %s\n' "$(show_path "$SRV_DATA")"

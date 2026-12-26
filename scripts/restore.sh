@@ -32,6 +32,8 @@ RS_SCRIPTS=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pw
 . "$RS_SCRIPTS/lib/restore-common.sh" || exit 1
 
 RS_STAGE=""    # the folder this run unpacks into, removed on any failure
+RS_COMMAND="make restore"
+RS_OLD=""      # where rs_run kept the previous data folder
 
 rs_cleanup() {
   trap '' INT TERM
@@ -51,7 +53,7 @@ rs_check_stopped() {
     case "$ST_STATUS" in
       created | exited) ;;
       *)
-        refuse "The server is $ST_STATUS" "Run 'make stop' first, then 'make restore' again. Nothing was changed."
+        refuse "The server is $ST_STATUS" "Run 'make stop' first, then '$RS_COMMAND' again. Nothing was changed."
         return 1
         ;;
     esac
@@ -59,6 +61,12 @@ rs_check_stopped() {
   pass "The server is stopped"
   [ ! -d "$SRV_DATA" ] || check_no_other_user "$SRV_CID"
 }
+
+# May this Mac's world be replaced? Asked first, and once more just before the
+# folders change. Only scripts/recover.sh (make world-recover), which sources this
+# file, puts others in the place of these two and rs_check_world.
+rs_may_start() { check_may_play; }
+rs_may_replace() { record_still_allows up; }
 
 # Is this backup one of this Mac's own world? After unpack_backup.
 rs_check_world() {
@@ -103,8 +111,6 @@ rs_swap() {
 
 rs_run() {
   local p now old="" left parent
-  printf 'Restore a backup as the live world (make restore)\n'
-
   section "Configuration"
   check_overrides || return 1
   resolve_config || return 1
@@ -112,7 +118,7 @@ rs_run() {
   pass "Data folder: $p"
 
   section "World record"
-  check_may_play || return 1
+  rs_may_start || return 1
 
   section "Server"
   rs_check_stopped || return 1
@@ -185,7 +191,7 @@ rs_run() {
 
   section "Replace the live world"
   # Again, because unpacking can take a while.
-  record_still_allows up || return 1
+  rs_may_replace || return 1
   rs_check_stopped || return 1
   rs_swap "$old" || return 1
   world_state "$SRV_DATA"
@@ -195,9 +201,12 @@ rs_run() {
   fi
   pass "Restored ${RST_ARCHIVE##*/} to $p"
   [ -z "$old" ] || pass "The previous folder is kept: $(show_path "$old")"
+  RS_OLD=$old
+}
 
+rs_done() {
   printf '\nrestore: done. Nothing was started. Run '"'"'make up'"'"' to start the restored world.\n'
-  if [ -n "$old" ]; then
+  if [ -n "$RS_OLD" ]; then
     printf 'When you are sure the restored world is right, you can delete the previous folder yourself.\n'
   fi
 }
@@ -211,7 +220,8 @@ rs_main() {
   trap rs_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  rs_run
+  printf 'Restore a backup as the live world (make restore)\n'
+  rs_run && rs_done
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

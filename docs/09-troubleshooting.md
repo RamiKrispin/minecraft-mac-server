@@ -37,7 +37,7 @@ The record of this Mac does not allow a start ([which Mac may run the world](08-
 
 | State or message | Cause | Fix |
 |---|---|---|
-| No record | Upgraded from 0.1.0, or the record is gone | If this Mac has your world and no other Mac runs it: `make world-claim`. For a new setup: `make data-init` |
+| No record | Upgraded from 0.1.0, or the record is gone | If this Mac has your world and no other Mac runs it: `make world-claim`. If that refuses because your backups name a world, the record was lost: see below. For a new setup: `make data-init` |
 | `creating` | `make data-init` did not finish | Run `make data-init` again |
 | `setup-incomplete` | A move to this Mac is not finished | Run the same `make move-in` command again, or give up with `make move-abort` |
 | `placing` | The move stopped at its last step, while the world was being put in place | Run the same `make move-in` command again. It can no longer be given up |
@@ -45,9 +45,9 @@ The record of this Mac does not allow a start ([which Mac may run the world](08-
 | `handed-off` | The world is on another Mac | Play there. To bring it back, [move back](08-operations.md#move-back) |
 | `aborted` | This Mac gave up a move | Start again with `make move-prepare` |
 | Written on another Mac | The settings folder was copied, or the whole disk was | If the world should move here, follow [Move to another Mac](08-operations.md#move-to-another-mac) |
-| Damaged or unreadable | The file is cut off, changed, or not readable | Check that your user can read it. There is no repair command |
+| Damaged or unreadable | The file is cut off, changed, or not readable | Check that your user can read it. If it is damaged and no other Mac will run this world, `make world-recover` repairs it: see below |
 
-If the other Mac is lost or broken, it can never write its handoff or release file. This release has no command for that case yet.
+**The other Mac is lost or broken, or this Mac's record is lost or damaged:** follow [If a Mac is lost or broken](08-operations.md#if-a-mac-is-lost-or-broken). Use `make world-recover` only for these cases, never to retry or cancel a move. It refuses for `active`, `placing`, `retired`, and `creating`, because another command is the right one there.
 
 ### `make data-init` refuses
 

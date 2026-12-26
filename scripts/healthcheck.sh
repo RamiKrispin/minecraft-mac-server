@@ -32,6 +32,8 @@ HC_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 # checks (backup.sh), and the schedule (backup-schedule.sh). It sources the rest.
 # shellcheck source=backup-schedule.sh
 . "$HC_DIR/backup-schedule.sh"
+# shellcheck source=lib/recover-common.sh
+. "$HC_DIR/lib/recover-common.sh" || exit 1
 
 HC_BIND=127.0.0.1             # the only address allowed before 0.2.0
 HC_TPS_WARN=18
@@ -85,6 +87,10 @@ hc_record() {
   ws_load
   if ws_allows_play; then
     pass "This Mac may run its world (record: active)"
+    if rc_recovered >/dev/null; then
+      warn "$(rc_recovered)"
+      note "The other Mac must never run this world again. This line stays until the next move."
+    fi
   else
     fail "This Mac may run its world"
     note "The record: $(ws_describe)."

@@ -30,6 +30,8 @@ help:
 	@echo "                  'make host-power DRY_RUN=1' shows the change and applies nothing"
 	@echo "  make data-init  First run only: create the data folder and a new world, then stop"
 	@echo "  make world-claim  Once, on a Mac that ran its world before 0.1.1: record that this Mac runs it"
+	@echo "  make world-recover  Emergency only, when the other Mac is lost or the record is damaged: repair the record,"
+	@echo "                  or restore BACKUP=<file>, and let this Mac run the world"
 	@echo "  make move-status  Read-only: may this Mac run its world, and the next step of a move"
 	@echo "  make up         Start the server through the start gate, wait until it is ready"
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
@@ -146,6 +148,12 @@ backup-unschedule:
 
 backup-schedule-status:
 	@./scripts/backup-schedule.sh status
+
+# The emergency way past the block on play (scripts/recover.sh, ADR-014). It reads
+# BACKUP and ALLOW_VERSION_CHANGE from the environment.
+.PHONY: world-recover
+world-recover:
+	@./scripts/recover.sh
 
 # Restore. The scripts read BACKUP, SIGN, SIGN_TEXT, ALLOW_VERSION_CHANGE, and
 # UP_TIMEOUT from the environment; make passes its command-line variables there.
