@@ -123,8 +123,9 @@ if [ "$MODE" = --play ]; then
 else
   say ""
   say "=== Release files"
-  [ "$(head -1 VERSION | tr -d '\r')" = 0.1.0 ]
-  check $? "VERSION is 0.1.0"
+  # Later releases keep these checks.
+  [ "$(printf '0.1.0\n%s\n' "$(head -1 VERSION | tr -d '\r')" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 0.1.0 ]
+  check $? "VERSION is 0.1.0 or later"
   base=origin/main
   git rev-parse -q --verify "$base" >/dev/null || base=main
   git show "$base:config/versions.env" 2>/dev/null | cmp -s - config/versions.env

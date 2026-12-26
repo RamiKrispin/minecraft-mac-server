@@ -150,7 +150,7 @@ A `scripts/healthcheck.sh` (already listed in `AGENTS.md`'s expected files) expo
 | Check the host's Tailscale node: tagged, online, key expiry state as intended | Monthly |
 | Run AT-06 and AT-07 policy tests | After any change to the tailnet policy, grants, or ACLs; and quarterly |
 | Confirm the identity provider used for Tailscale still enforces MFA | Quarterly |
-| On a host move: move the tag or alias, re-run AT-06, AT-07, AT-08 | Each move (0.1.1, 0.3.0) |
+| On a host move: move the tag or alias, re-run AT-06, AT-07, AT-08 | Each move (from 0.3.0) |
 
 ## 9. Recurring checklist
 
@@ -208,7 +208,7 @@ Keep a short maintenance log (decision 1 proposes where): date, what was done, b
 | **0.0.2** | Docker log rotation in `compose.yaml`; the after-outage checklist in docs; preflight re-run after reboots. |
 | **0.0.3** | Retention tiers (section 4), pre-upgrade backup label, `make restore-test`, the rollback procedure (3.5), disk and destination checks. This is where most of the plan lands. |
 | **0.1.0** | `scripts/healthcheck.sh` and `make health`, the scheduled LaunchAgent with local notifications, allowlist and `op` procedures, `docs/10-maintenance.md` with the weekly and monthly checklists. |
-| **0.1.1** | Cross-Mac restore drill procedure; move-related retention. |
+| **0.1.1** | The move to another Mac (AT-14) and its checklist; move-related retention. |
 | **0.2.0** | Geyser and Floodgate upgrade procedure, Bedrock auto-update response, Floodgate key recovery drill, Bedrock checks in `make health`. |
 | **0.3.0** | Tailscale upkeep (section 8), quarterly policy tests, the offline-host signal through Tailscale. |
 | **After 0.3.0** | The first real Minecraft upgrade (likely 26.4) runs as a patch release using section 3 end to end; it is the proof that the process works. |

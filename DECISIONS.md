@@ -103,3 +103,18 @@
 **Why:** The operator keeps the settings of every application under `~/.config`, and the repository is public: anyone can fork it, and no commit can carry someone's settings.
 
 **Consequence:** All checkouts and worktrees on a Mac share one set of settings, so the backup lock lives in that folder too. Settings of 0.0.3 or older are copied only by `make settings-migrate`, never silently, and the old files stay. The allowlist and operator list stay in the data folder (ADR-012), also outside Git, because the server rewrites them.
+
+## ADR-014 — Play is blocked unless this Mac's record allows it
+
+**Decision (2026-12-26):** Each settings folder holds one record, `world-state`. The server starts only when that record says that this Mac may run the world. `make up`, `make data-init`, and `make restore` read it first, and the start gate reads it again just before the container starts. A record that is missing, empty, cut off, unreadable, unknown, or written on another Mac blocks play.
+
+- **The record** holds the state, a random ID of the world, the ID of the move, and a hashed identifier of this Mac. It replaces the "active host" row planned for the profile, because the operator edits the profile by hand.
+- **A move is proven by files, not by trust.** The old Mac writes a handoff file as its last step, after it has retired its world. The new Mac cannot open the world without it. Cancelling after that needs a release file from the new Mac.
+- **Backups carry the ID of their world**, and `make restore` accepts only backups of this Mac's own world. A backup from before 0.1.1 has no ID and needs a typed confirmation.
+- **Existing setups run `make world-claim` once**, with a typed confirmation that no other Mac runs the world.
+
+The formats of the record, the handoff file, and the release file are fixed in the header of `scripts/lib/world-state.sh`.
+
+**Why:** At most one Mac may be able to open the world, also after a failure or a restart. Two copies that were both played on cannot be merged. The scripts cannot tell an old setup from a lost record, so "missing" has to block.
+
+**Consequence:** The first `make up` after an upgrade from 0.1.0 is refused until `make world-claim`. There is no live link between the Macs: someone who edits these files by hand, or starts a renamed data folder with their own Docker commands, can get around the block. The checksums in the files catch damage, not forgery. What to do when the other Mac is lost or broken is still an open decision in `ai/plans/v0.1.1-plan.md`.

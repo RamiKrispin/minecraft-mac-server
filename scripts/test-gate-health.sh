@@ -77,8 +77,9 @@ say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD)
 say ""
 BEFORE=$(server_state)
 
-[ "$(cat VERSION)" = 0.1.0 ]
-check $? "VERSION is 0.1.0"
+# Later releases keep these checks.
+[ "$(printf '0.1.0\n%s\n' "$(head -1 VERSION | tr -d '\r')" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = 0.1.0 ]
+check $? "VERSION is 0.1.0 or later"
 for f in scripts/server.sh scripts/healthcheck.sh scripts/test-health.sh scripts/test-gate-health.sh scripts/test-lifecycle.sh; do
   /bin/bash -n "$f" 2>/dev/null
   check $? "$f has valid syntax"
