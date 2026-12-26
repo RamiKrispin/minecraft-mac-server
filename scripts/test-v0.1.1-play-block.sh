@@ -1,12 +1,12 @@
 #!/bin/bash
 # Merge check for milestone/v0.1.1/play-block: the block on play, and every
-# existing suite it touches, with one command. About 4 minutes.
+# existing suite it touches, with one command. About 5 minutes.
 #
 # Usage:  scripts/test-v0.1.1-play-block.sh
 #
 # Your server keeps running and is not touched. Each suite works in temporary
-# copies under tmp/ with settings, data, and a Compose project of its own. Two of
-# them boot a small test server on a free port next to yours.
+# copies under tmp/ with settings, data, and a Compose project of its own. Three
+# of them boot a small test server next to yours, on a free port or on none.
 #
 # Not run here, because it needs port 25565 and so your server stopped: the parts
 # of lifecycle, restore, and backup that boot a server on the real port, and the
@@ -49,12 +49,12 @@ say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD)
 say ""
 echo "Running 14 suites, four at a time. Nothing is printed until they end ..."
 
-# Four lanes. The two suites that boot a server share one, so there is never more
+# Four lanes. The three suites that boot a server share one, so there is never more
 # than one test server next to yours.
-(suite play-block test-play-block.sh; suite persistence test-persistence.sh --port "$PORT") &
+(suite play-block test-play-block.sh; suite persistence test-persistence.sh --port "$PORT"; suite players test-players.sh) &
 (suite lifecycle test-lifecycle.sh; suite health test-health.sh; suite compose test-compose-runtime.sh; suite docs test-docs.sh) &
 (suite restore test-restore.sh --no-boot; suite schedule test-backup-schedule.sh --no-launchd; suite settings test-settings.sh; suite secrets test-secrets.sh) &
-(suite backup test-backup.sh --no-boot; suite players test-players.sh --no-boot; suite preflight test-preflight.sh; suite preflight-compose test-preflight-compose.sh) &
+(suite backup test-backup.sh --no-boot; suite preflight test-preflight.sh; suite preflight-compose test-preflight-compose.sh) &
 wait
 
 bad=0 passed=0
