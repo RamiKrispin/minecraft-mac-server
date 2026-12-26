@@ -678,7 +678,7 @@ Which command you need depends on whether the handoff file exists yet.
 make move-cancel
 ```
 
-**After the handoff**, the new Mac has to give up its copy first, so that the two cannot both be opened.
+**After the handoff**, the new Mac has to give up its copy first, so that the two cannot both be opened. This works only until `make move-in` reaches its last step. If `make move-status` on the new Mac shows `placing`, there is no way back: run the same `make move-in` command again to finish the move.
 
 1. **New Mac:**
 

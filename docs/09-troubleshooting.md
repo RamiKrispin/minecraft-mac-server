@@ -39,7 +39,8 @@ The record of this Mac does not allow a start ([which Mac may run the world](08-
 |---|---|---|
 | No record | Upgraded from 0.1.0, or the record is gone | If this Mac has your world and no other Mac runs it: `make world-claim`. For a new setup: `make data-init` |
 | `creating` | `make data-init` did not finish | Run `make data-init` again |
-| `setup-incomplete` or `placing` | A move to this Mac is not finished | Run the same `make move-in` command again, or give up with `make move-abort` |
+| `setup-incomplete` | A move to this Mac is not finished | Run the same `make move-in` command again, or give up with `make move-abort` |
+| `placing` | The move stopped at its last step, while the world was being put in place | Run the same `make move-in` command again. It can no longer be given up |
 | `retired` | A move away from this Mac stopped part way | Run `make move-out` again, or `make move-cancel` |
 | `handed-off` | The world is on another Mac | Play there. To bring it back, [move back](08-operations.md#move-back) |
 | `aborted` | This Mac gave up a move | Start again with `make move-prepare` |
@@ -67,7 +68,7 @@ The message names the failed step. Play stays blocked, and running the command a
 
 ### `make move-cancel` asks for a release file
 
-The old Mac has already written the handoff file. Run `make move-abort` on the new Mac and bring its release file over. See [Cancel a move](08-operations.md#cancel-a-move).
+The old Mac has already written the handoff file. Run `make move-abort` on the new Mac and bring its release file over. If `make move-status` on the new Mac shows `placing`, it cannot be given up: run `make move-in` there again to finish the move. See [Cancel a move](08-operations.md#cancel-a-move).
 
 ### Server did not come back after a power outage
 
