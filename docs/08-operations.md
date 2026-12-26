@@ -737,7 +737,7 @@ The other commands need a file from the other Mac. When that Mac can no longer w
 
 Nothing is deleted. The folder that was there is kept as `<folder>.before-restore-<time>`, and a record that cannot be used as `world-state.replaced-<time>`. If the command is interrupted, play stays blocked; run the same command again.
 
-`make health` and `make move-status` show a warning with the date until the next move.
+Then run `make backup-schedule-status`, and `make backup-schedule` if the schedule is not installed. `make health` and `make move-status` show a warning with the date until the next move.
 
 **If the other Mac turns up again,** do not start its server. Its world is an old copy now. Delete its data folder, or give that Mac [another settings folder](#a-development-world-after-a-move).
 

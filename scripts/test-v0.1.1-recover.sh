@@ -34,6 +34,9 @@ EXPECTED='Load a backup in a separate server|With a real test server|shellcheck|
 
 trap 'trap "" INT TERM; kill $(jobs -p) 2>/dev/null; wait; echo; echo "Stopped. No result."; exit 130' INT TERM
 
+# shellcheck source=lib/test-boot-lock.sh
+. scripts/lib/test-boot-lock.sh || exit 1
+
 suite() { # suite NAME SCRIPT [ARG...]
   local name=$1 script=$2 start=$SECONDS rc
   shift 2
@@ -42,18 +45,22 @@ suite() { # suite NAME SCRIPT [ARG...]
   printf '%s %s\n' "$rc" "$((SECONDS - start))" >"$LOGS/$name.rc"
 }
 
+# The restore suite counts every restore test server on this Mac, so it runs in the
+# lane that boots servers, and holds the lock against the other worktrees.
+restore_locked() { boot_lock && suite restore test-restore.sh --no-boot; boot_unlock; }
+
 say "Merge check: recover (v0.1.1), $(date '+%Y-%m-%d %H:%M %Z')"
 say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD), $(git status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
 say ""
-echo "Running 6 suites, up to three at a time. Nothing is printed until they end ..."
+echo "Running 7 suites, up to three at a time. Nothing is printed until they end ..."
 
-(suite recover-server test-recover.sh --boot-only) &
+(suite recover-server test-recover.sh --boot-only; restore_locked) &
 (suite recover test-recover.sh --no-boot; suite docs test-docs.sh; suite secrets test-secrets.sh) &
-(suite restore test-restore.sh --no-boot; suite play-block test-play-block.sh --no-boot) &
+(suite health test-health.sh; suite play-block test-play-block.sh --no-boot) &
 wait
 
 bad=0 passed=0
-for name in recover recover-server restore play-block docs secrets; do
+for name in recover recover-server restore health play-block docs secrets; do
   log="$LOGS/$name.log"
   read -r rc secs 2>/dev/null <"$LOGS/$name.rc" || { rc=none secs=0; }
   counts=$(grep -Eo '[0-9]+ (cases )?passed, [0-9]+ failed, [0-9]+ skipped' "$log" 2>/dev/null | tail -1)
