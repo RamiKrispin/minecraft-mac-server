@@ -31,6 +31,45 @@ The message names the cause. The common ones:
 - **EULA:** set `MINECRAFT_EULA=TRUE` in `.env` yourself after reading https://www.minecraft.net/eula.
 - **Not healthy in time:** run `make logs`. A first start after a pin change can take longer.
 
+### `make up` says this Mac may not run the world
+
+The record of this Mac does not allow a start ([which Mac may run the world](08-operations.md#which-mac-may-run-the-world)). Run `make move-status`: it shows the state and the next command. `make data-init` and `make restore` can refuse for the same reason. Never edit or delete the `world-state` file, and never start the server with your own Docker commands to get around it: that can leave you with two worlds that cannot be merged.
+
+| State or message | Cause | Fix |
+|---|---|---|
+| No record | Upgraded from 0.1.0, or the record is gone | If this Mac has your world and no other Mac runs it: `make world-claim`. For a new setup: `make data-init` |
+| `creating` | `make data-init` did not finish | Run `make data-init` again |
+| `setup-incomplete` | A move to this Mac is not finished | Run the same `make move-in` command again, or give up with `make move-abort` |
+| `placing` | The move stopped at its last step, while the world was being put in place | Run the same `make move-in` command again. It can no longer be given up |
+| `retired` | A move away from this Mac stopped part way | Run `make move-out` again, or `make move-cancel` |
+| `handed-off` | The world is on another Mac | Play there. To bring it back, [move back](08-operations.md#move-back) |
+| `aborted` | This Mac gave up a move | Start again with `make move-prepare` |
+| Written on another Mac | The settings folder was copied, or the whole disk was | If the world should move here, follow [Move to another Mac](08-operations.md#move-to-another-mac) |
+| Damaged or unreadable | The file is cut off, changed, or not readable | Check that your user can read it. There is no repair command |
+
+If the other Mac is lost or broken, it can never write its handoff or release file. This release has no command for that case yet.
+
+### `make data-init` refuses
+
+- **This Mac already has a world, but the folder holds none:** check `MC_DATA_DIR` and that the drive is mounted, or put the world back with `make restore BACKUP=<file>`.
+- **A move is on this Mac:** finish or cancel the move. For a separate world, use [another settings folder](08-operations.md#a-development-world-after-a-move).
+
+### `make move-in` fails
+
+The message names the failed step. Play stays blocked, and running the command again is safe.
+
+- **Cannot reach the old Mac:** both Macs are on the same network, the old Mac is awake, and Remote Login is on. Check the name after the `@`.
+- **Wrong password:** use the password of that user on the old Mac. Check that the user is allowed under Remote Login.
+- **Different fingerprint:** do not type the password. Check the name after the `@` and compare again with what `make move-out` printed.
+- **A file is missing:** all three move files must be together. Check that `make move-out` finished on the old Mac.
+- **Checksum does not match:** the copy is damaged or cut off. Copy the files again from the old Mac.
+- **Preflight fails:** fix what it reports, then run `make move-in` again.
+- **Sign, versions, or players do not match:** check the coordinates and words you gave `make move-out`, and that both Macs have the same release checked out.
+
+### `make move-cancel` asks for a release file
+
+The old Mac has already written the handoff file. Run `make move-abort` on the new Mac and bring its release file over. If `make move-status` on the new Mac shows `placing`, it cannot be given up: run `make move-in` there again to finish the move. See [Cancel a move](08-operations.md#cancel-a-move).
+
 ### Server did not come back after a power outage
 
 The Mac waits at the unlock screen until you sign in. Sign in, give Docker Desktop a minute or two, then run `make inspect`. See [Recovery after a power outage or crash](08-operations.md#recovery-after-a-power-outage-or-crash).
@@ -70,6 +109,8 @@ A macOS notification reports it. The server keeps running, but there is no new b
 
 ### `make restore` refuses
 
+- **A move is open:** finish or cancel it first. `make move-status` shows the next command.
+- **The backup is of another world:** only backups of this Mac's own world are accepted. To bring a world from another Mac, [move it](08-operations.md#move-to-another-mac).
 - **The server is running:** run `make stop`, then try again.
 - **The checksum does not match, or its file is missing:** the copy is damaged or incomplete. Copy both files again from the original, or choose another backup. Do not unpack it by hand.
 

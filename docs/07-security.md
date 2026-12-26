@@ -47,6 +47,8 @@ No single control is sufficient. A whitelist does not prevent network attacks; T
 - RCON used only inside the container, for clean stops and backups. The image generates a new random password at every start; none is stored in `.env` or Compose, and `docker inspect` shows none. Scripts reach RCON only through `docker exec ... rcon-cli`. Never publish port 25575 on the Mac.
 - The start gate (`make up`) refuses to start when the container would publish any port other than TCP 25565 on the bind address, run an image or version other than the pins, have online mode, the allowlist, or its enforcement off, or when a Compose override or a pin override is in play.
 - A missing data folder never becomes an empty world: only `make data-init`, run by the operator, creates one.
+- Only the Mac that the `world-state` record names may start the world ([ADR-014](../DECISIONS.md)). The checksums in the move files catch damage, not forgery: the block stops mistakes, not someone who edits the files or uses their own Docker commands.
+- Remote Login (SSH) is off, except for the few minutes of a [network move](08-operations.md#over-the-home-network), and then only on the Mac that gives the world away, limited to your own user.
 - Your settings (`.env` and the site profile) live outside the repository, in `~/.config/minecraft-mac-server` ([ADR-013](../DECISIONS.md)). `.env` is readable only by you (mode 600). Preflight checks it.
 - macOS firewall enabled.
 - FileVault enabled.
@@ -82,7 +84,7 @@ Restoring a backup brings back the allowlist and operators of that time. Review 
 
 The pinned image always writes the generated password to `/data/.rcon-cli.env`, `/data/.rcon-cli.yaml`, and the `rcon.password` line of `/data/server.properties`, which are inside the world data folder on the Mac. They are readable by anyone who can read that folder. The password changes at every start, so a leaked old value stops working after a restart.
 
-Never share a raw copy of the data folder, including a `.before-restore-<time>` folder that `make restore` left behind. To hand the world to someone or to another Mac, use a backup made by `make backup`.
+Never share a raw copy of the data folder, including a `.before-restore-<time>` folder that `make restore` left behind or a `.moved-<time>` folder that a move left behind. To hand the world to someone, use a backup made by `make backup`. To move it to another Mac, follow [Move to another Mac](08-operations.md#move-to-another-mac).
 
 ## What backups leave out
 

@@ -39,7 +39,7 @@ TRB=docs/09-troubleshooting.md
 CLI=docs/05-player-clients.md
 MNT=docs/10-maintenance.md
 # Documented commands whose code may not have merged yet.
-PLANNED=" backup backups backup-verify restore-test restore backup-schedule backup-unschedule update players player-add player-remove op-add op-remove health "
+PLANNED=" backup backups backup-verify restore-test restore backup-schedule backup-unschedule update players player-add player-remove op-add op-remove health world-claim move-status move-prepare move-out move-in move-abort move-cancel "
 
 # GitHub-style anchors of every heading in a file, ignoring fenced code.
 anchors() {
