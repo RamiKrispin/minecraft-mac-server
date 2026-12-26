@@ -28,6 +28,13 @@ Run every command from the repository root. The last column is the release that 
 | `make player-remove NAME=<name>` | Removes an account from the allowlist, with its operator rights | 0.1.0 |
 | `make op-add NAME=<name>`, `make op-remove NAME=<name>` | Grants or removes operator rights | 0.1.0 |
 | `make health` | Checks the running server, one line per check. Read-only | 0.1.0 |
+| `make world-claim` | Records that this Mac owns the world it already has. Once, after upgrading from 0.1.0 | 0.1.1 |
+| `make move-status` | Shows the state of the world on this Mac, the last failed step, and the next command. Read-only | 0.1.1 |
+| `make move-prepare` | New Mac: starts a move and prints a destination code | 0.1.1 |
+| `make move-out TO=<code>` | Old Mac: proves a backup, retires the world here, and writes the move files. Also takes `SIGN` and `SIGN_TEXT` | 0.1.1 |
+| `make move-in FROM=<user>@<old-mac>.local` | New Mac: fetches the move files, checks them, and puts the world in place. `BACKUP=<file>` uses copied files | 0.1.1 |
+| `make move-abort` | New Mac: gives up a move and writes a release file | 0.1.1 |
+| `make move-cancel` | Old Mac: makes the world playable there again. After the handoff it needs `RELEASE=<file>` | 0.1.1 |
 | `make update` | Upgrade with a backup first | later |
 
 ## Your settings folder
@@ -69,7 +76,7 @@ It never overwrites a file, and it leaves the old files in place. A `./` folder 
 
 ## From a fresh clone to the first join
 
-Do these steps in order on a new Mac. To bring an existing world, stop after step 6 and follow [Recover from a backup](#recover-from-a-backup) instead of creating a new world. Keep any other server that runs that world stopped.
+Do these steps in order on a new Mac. To bring a world from another Mac, do not create a new one: follow [Move to another Mac](#move-to-another-mac), which uses steps 1 to 6 of this list.
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. In its Settings, under Resources, set the memory limit you will record as `DOCKER_VM_MEMORY` (8 GB is the starting value).
 2. Clone the repository and open its folder:
@@ -101,7 +108,7 @@ Do these steps in order on a new Mac. To bring an existing world, stop after ste
    make preflight
    ```
 
-7. Create the world, once. See [First run](#first-run) for what this does:
+7. Create the world, once. It asks you to type `new world`. See [First run](#first-run) for what this does:
 
    ```bash
    make data-init
@@ -140,6 +147,8 @@ Do this once per Mac, and only on a Mac that has no world yet.
 2. Run `make preflight` and fix every failure it reports.
 3. Run `make data-init`. It creates the folder named by `MC_DATA_DIR` if needed, starts Paper through the same checks as `make up`, waits for the world to be saved, and stops the server. Expect the first run to take a few minutes while Paper generates the world.
 4. Run `make up` and wait for "ready".
+
+Before it creates a world, `make data-init` asks you to type `new world`, because this Mac has no record of a world yet (see [Which Mac may run the world](#which-mac-may-run-the-world)). It refuses when anything from a move is on this Mac, and when the record says this Mac already has a world but the folder holds none. In that case check `MC_DATA_DIR`, or put the world back with `make restore`. A second, separate world needs its own settings folder; see [A development world after a move](#a-development-world-after-a-move).
 
 `make data-init` never overwrites a world. If the folder already holds the saved world (`<MC_DATA_DIR>/world/level.dat`), it does nothing. If the folder holds other files but no world, it refuses, because the image changes the owner of every file in the folder it mounts. Check the path in `.env`, or move the files away.
 
@@ -182,6 +191,44 @@ make inspect
 ```
 
 Reports the configured data folder and world name, whether the folder is missing or unreadable, whether the saved world is present, and whether the server is running and healthy, and on which address. It changes no file and starts nothing, so it is safe to run at any time, including when `make up` has refused.
+
+## Which Mac may run the world
+
+Two copies of a world that were both played on cannot be merged. So from 0.1.1 each settings folder keeps a record, `world-state`, and the server starts only when the record says that this Mac may run the world ([ADR-014](../DECISIONS.md)). Do not edit or delete that file.
+
+```bash
+make move-status
+```
+
+| State | What it means | Can the server start? |
+|---|---|---|
+| `active` | This Mac owns the world | Yes |
+| `creating` | `make data-init` has not finished | No |
+| `setup-incomplete` | A move to this Mac has started | No |
+| `placing` | A move to this Mac is at its last step | No |
+| `retired` | A move away from this Mac has started | No |
+| `handed-off` | The world has moved to another Mac | No |
+| `aborted` | A move to this Mac was given up | No |
+
+A missing or damaged record, or one written on another Mac, also blocks the start. See [`make up` says this Mac may not run the world](09-troubleshooting.md#make-up-says-this-mac-may-not-run-the-world).
+
+### Upgrade from 0.1.0
+
+A setup from 0.1.0 has no record, so the first `make up` on 0.1.1 is refused. On the one Mac that runs the world, stop the server, claim the world, and start again:
+
+```bash
+make stop
+```
+
+```bash
+make world-claim
+```
+
+It asks you to type `no other Mac runs this world`. Type it only if that is true. If you copied the world to another Mac by hand, decide first which copy you keep, and claim only that one.
+
+```bash
+make up
+```
 
 ## Players and the allowlist
 
@@ -425,7 +472,7 @@ Use this when the world is damaged, or to go back to an earlier point. Play sinc
    make restore-test BACKUP=<file>
    ```
 
-5. Put it back:
+5. Put it back. `make restore` accepts only backups of this Mac's own world, and refuses while a move is open. A backup made before 0.1.1 does not say which world it holds, so you are asked to type `this is my world`:
 
    ```bash
    make restore BACKUP=<file>
@@ -480,11 +527,203 @@ Roll back when the server does not start, the world does not load, players canno
    ```
 
 4. Run `make up`, then compare the versions it prints with `make versions`, join once, and check the allowlist.
+
+   Releases older than 0.1.1 do not check which Mac may run the world. Never use one on a Mac whose world has moved away.
 5. Write down what failed. Play since the upgrade is lost from the live world; tell the players.
 
 `make backup` and `make restore` exist from release 0.0.3, so a rollback goes back to release 0.0.3 or later. Check out the previous release before `make restore`: with the newer pins still in place, `make restore` refuses the older backup.
 
 Keep the `pre-upgrade` backup until the next upgrade has its own and that one has passed `make restore-test`.
+
+## Move to another Mac
+
+A move takes the world from one Apple Silicon Mac (the old Mac) to another (the new Mac). At no point can both open it for play. Players cannot join from the start of `make move-out` until `make up` on the new Mac.
+
+```mermaid
+sequenceDiagram
+    participant N as New Mac
+    participant O as Old Mac
+    N->>N: make move-prepare
+    Note over N,O: you type the destination code on the old Mac
+    O->>O: make move-out
+    O->>N: backup, checksum, handoff file
+    N->>N: make move-in
+    N->>N: make up
+```
+
+### Before you start
+
+On the **new Mac**:
+
+1. Do steps 1 to 6 of [From a fresh clone to the first join](#from-a-fresh-clone-to-the-first-join). Do **not** run `make data-init`. Use the same release of this repository as the old Mac.
+2. For a host Mac, set the role to `host`, choose a backup folder on an external drive or NAS, and run `make host-power`. See [Host power settings](#host-power-settings).
+
+On the **old Mac**:
+
+1. Upgrade to 0.1.1 and run `make world-claim` if you have not ([Upgrade from 0.1.0](#upgrade-from-010)).
+2. Place a sign somewhere in the world, write a few words on it, and note its coordinates (the debug screen, F3, shows them). The move uses it to prove that the right world arrived.
+3. Tell the players.
+
+### Move the world
+
+1. **New Mac.** Start the move. It prints a destination code that is valid for this attempt only:
+
+   ```bash
+   make move-prepare
+   ```
+
+2. **Old Mac.** See what would happen, then do it. Use your own code, coordinates, and words:
+
+   ```bash
+   make move-out TO=<code> SIGN="X Y Z" SIGN_TEXT="words" DRY_RUN=1
+   ```
+
+   ```bash
+   make move-out TO=<code> SIGN="X Y Z" SIGN_TEXT="words"
+   ```
+
+   It stops the server, takes a `pre-move` backup, and proves it in a separate temporary server. Only then does it retire the world on this Mac, remove the backup schedule, and write the three move files into the `move` folder of your settings folder:
+
+   | File | What it is |
+   |---|---|
+   | `<backup>.tar.gz` | The backup |
+   | `<backup>.tar.gz.sha256` | Its checksum |
+   | `<backup>.tar.gz.handoff` | The proof that the old Mac has given up the world |
+
+3. **Bring the three files to the new Mac** in one of the [three ways](#three-ways-to-move-the-files), and run `make move-in`.
+4. **New Mac.** When `make move-in` says the move is complete:
+
+   ```bash
+   make up
+   ```
+
+   ```bash
+   make health
+   ```
+
+   Join once, find your sign, and check `make players`. Then run `make backup` and `make backup-schedule`.
+
+Until 0.2.0 only the Mac that runs the server can join, so the new Mac needs its own game installation.
+
+`make move-in` checks these in order, and stops at the first that fails with play still blocked:
+
+1. The new Mac passes preflight.
+2. The copied backup has the checksum that the handoff file records.
+3. In a temporary server, the sign is there, the versions match, and the allowlist and operators match the old Mac.
+4. The handoff file was written for this destination code.
+5. The move is recorded as complete. Only then is the world moved into the data folder. A world that was already there is kept.
+
+`make move-in DRY_RUN=1` with the same `FROM=` or `BACKUP=` changes nothing.
+
+### Three ways to move the files
+
+| | Network (recommended) | AirDrop | External drive |
+|---|---|---|---|
+| What you do | Switch on Remote Login on the old Mac, run one command on the new Mac, type the old Mac's password | Send three files and accept them | Copy three files, twice |
+| After an interruption | Run the same command | Send again | Copy again |
+| Afterwards | Switch Remote Login off | Delete the copies | Delete the copies and keep the drive safe |
+
+The way the files travel proves nothing by itself: the checks of `make move-in` are the same for all three.
+
+#### Over the home network
+
+Both Macs must be on the same home network.
+
+1. **Old Mac:** open System Settings, General, Sharing. Turn on **Remote Login**, set "Allow access for" to **Only these users**, and keep only your own user. Leave "Allow full disk access for remote users" off.
+2. **New Mac:** run the command that `make move-out` printed at its end:
+
+   ```bash
+   make move-in FROM=<user>@<old-mac>.local
+   ```
+
+3. It shows the old Mac's fingerprint. Compare it with the one `make move-out` printed. Type the password only if they match.
+4. It asks for the password once and saves no password and no key. A cut-off copy never gets its final name, and running the command again fetches that file again.
+5. **Old Mac:** turn **Remote Login** off again, unless it was already on before the move. `make move-status` warns while it is still on after a move.
+
+The scripts never turn Remote Login on or off. While it is on, the old Mac accepts SSH from other devices on the network. If Tailscale runs on that Mac, its approved devices may reach it too.
+
+#### AirDrop
+
+1. **Old Mac:** `make move-out` shows the three files in Finder. Select all three, and send them with AirDrop.
+2. **New Mac:** accept them. They arrive in your Downloads folder. Keep the three together, then:
+
+   ```bash
+   make move-in BACKUP="$HOME/Downloads/<backup>.tar.gz"
+   ```
+
+#### External drive
+
+1. **Old Mac:** copy the three files from the `move` folder to the drive, then eject it.
+2. **New Mac:** connect the drive and run:
+
+   ```bash
+   make move-in BACKUP=/Volumes/<drive>/<backup>.tar.gz
+   ```
+
+`make move-in` copies the files into this Mac's backup folder itself.
+
+### If something fails
+
+Every failure keeps the source backup, the old data folder, and any world that was on the new Mac. The message names the step that failed and the command to run again. `make move-status` on either Mac shows the same. It is safe to run `make move-out` or `make move-in` again: each checks everything once more.
+
+A `make move-out` that stops after it has begun to retire the world leaves both Macs blocked until you run it again.
+
+### Cancel a move
+
+Which command you need depends on whether the handoff file exists yet.
+
+**Before the handoff** (`make move-out` has not finished), on the **old Mac**:
+
+```bash
+make move-cancel
+```
+
+**After the handoff**, the new Mac has to give up its copy first, so that the two cannot both be opened.
+
+1. **New Mac:**
+
+   ```bash
+   make move-abort
+   ```
+
+   It disables that copy, refuses this attempt from now on, and writes a release file, `mcms-<destination code>.release`.
+2. Copy the release file to the old Mac, with AirDrop or a drive.
+3. **Old Mac:**
+
+   ```bash
+   make move-cancel RELEASE=<file>
+   ```
+
+Afterwards run `make backup-schedule-status` on the old Mac, and `make backup-schedule` if the schedule is not installed. To try again, start over with `make move-prepare` on the new Mac.
+
+After a **completed** move there is nothing to cancel, and the new Mac refuses to write a release file.
+
+### Move back
+
+Moving back is a new move in the other direction, with a fresh backup from the Mac that has the world now: `make move-prepare` on the Mac that gets it, `make move-out` on the Mac that has it, then `make move-in`. Use the settings folder that the Mac used before. Over the network, Remote Login goes on the Mac that gives the world away.
+
+Never bring back the old `.moved-` folder. It is out of date.
+
+### After a completed move
+
+- **Old data folder:** the old Mac renamed it to `<folder>.moved-<time>`. It holds secrets, so do not share it. Delete it when the new Mac has run for a while and has its own verified backup.
+- **Move files:** they hold player names. Delete the copies in the `move` folder, Downloads, and on the drive. Keep the `pre-move` backup.
+
+### A development world after a move
+
+The old Mac can run another, disposable world. It needs its own settings folder with its own data and backup folders; the moved world stays retired. In the Terminal you use for development:
+
+```bash
+export MC_CONFIG_DIR="$HOME/minecraft-dev-settings"
+```
+
+```bash
+make settings
+```
+
+Edit the `.env` in that folder: set `MC_DATA_DIR` and `MC_BACKUP_DIR` to folders that the moved world never used, such as `./runtime/dev-data` and `./runtime/dev-backups`, and create the backup folder. Then run `make profile`, set the role to `development`, run `make preflight`, and create the world with `make data-init`. Type `new world` when asked.
+
+The moved world's backups are refused in this folder. `unset MC_CONFIG_DIR` returns to your normal settings folder, which you need for a move back.
 
 ## Maintenance checklists
 

@@ -1,6 +1,6 @@
 # 10. Maintenance
 
-What to check, and when, to keep the server healthy. This page covers only what exists in release 0.1.0: one Mac, Java Edition, and players on that Mac. Later releases add their own checks for cross-play and Tailscale. The commands are explained in [Operations](08-operations.md).
+What to check, and when, to keep the server healthy. This page covers only what exists in release 0.1.1: one Mac at a time runs the world, Java Edition, and players on that Mac. Later releases add their own checks for cross-play and Tailscale. The commands are explained in [Operations](08-operations.md).
 
 ## Before play
 
@@ -43,6 +43,19 @@ About 30 minutes. Choose a time when nobody is playing and you can stay at the M
 
 - [ ] Run `make players`. The restore also brought back the allowlist and operators of that time. Remove anyone who should no longer have access.
 - [ ] Run `make health`, then join and check the world.
+
+## Moving to another Mac
+
+The commands are in [Move to another Mac](08-operations.md#move-to-another-mac).
+
+- [ ] The new Mac has the same release, its own `.env` and profile, and passes `make preflight`.
+- [ ] The old Mac has run `make world-claim`, and you noted a sign's coordinates and words.
+- [ ] `make move-prepare` (new), `make move-out` (old), `make move-in` (new), `make up` (new).
+- [ ] Join once, find the sign, run `make players` and `make health`.
+- [ ] Remote Login on the old Mac is off again.
+- [ ] `make backup` and `make backup-schedule` on the new Mac.
+- [ ] `make up` on the old Mac refuses.
+- [ ] Delete the copies of the move files. Delete the `.moved-` folder later, when you are sure.
 
 ## Updates
 
