@@ -787,8 +787,8 @@ quick() {
     n=$((n + 1))
     group "k$n" "$1" "k$n" "$2" "${3:-}"
     printf '%s\n' "$1" >"$T/kind.k$n"
-    # Eight at a time.
-    [ $((n % 8)) -ne 0 ] || wait
+    # Six at a time, so that the Mac stays usable.
+    [ $((n % 6)) -ne 0 ] || wait
   }
   for where in in:mo_server in:mo_prove in:mo_fill_folder in:mo_remove_container in:mo_rename in:mo_remove_schedule in:mo_hand_off in:ws_write_handoff in:mo_finish $at_out; do
     if [ $((n % 2)) -eq 0 ]; then start_kill killed "$where" retry; else start_kill killed "$where" cancel; fi
