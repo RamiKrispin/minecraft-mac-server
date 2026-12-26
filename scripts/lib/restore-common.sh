@@ -12,7 +12,7 @@
 #   mcms-<YYYYMMDD-HHMMSS>-<label>.tar.gz.sha256   its checksum (shasum -a 256)
 #   manifest.txt inside the archive: key=value lines (format, created, label,
 #     repository_version, git_commit, the four pins of config/versions.env,
-#     world, role), a line "files:", then one "shasum -a 256" line per file
+#     world, role, and from 0.1.1 world_id), a line "files:", then one "shasum -a 256" line per file
 #     under data/. Other keys are ignored.
 #
 # Only verified contents are ever used: nothing here writes outside the new
@@ -32,6 +32,7 @@ MF_MINECRAFT=""
 MF_PAPER=""
 MF_JAVA=""
 MF_WORLD=""
+MF_WORLD_ID=""     # "" in a backup from before 0.1.1
 MF_ROLE=""
 
 # setting KEY: the value Compose would use: the shell first, then .env.
@@ -197,6 +198,7 @@ unpack_backup() {
   MF_PAPER=$(mf PAPER_BUILD)
   MF_JAVA=$(mf JAVA_MAJOR)
   MF_WORLD=$(mf world)
+  MF_WORLD_ID=$(mf world_id)
   MF_ROLE=$(mf role)
   unset -f mf
   if [ -z "$MF_IMAGE" ] || [ -z "$MF_MINECRAFT" ] || [ -z "$MF_PAPER" ] || [ -z "$MF_JAVA" ]; then

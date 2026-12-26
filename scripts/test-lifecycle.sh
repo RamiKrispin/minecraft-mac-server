@@ -21,6 +21,8 @@ set -u
 export LC_ALL=C
 
 ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P) || exit 1
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 REAL_PROJECT=minecraft-mac-server
 TEST_PROJECT="mcms-lc-$$"
 RESULT_REL="tmp/test-results/lifecycle-$(date +%Y%m%d-%H%M%S).txt"
@@ -78,7 +80,13 @@ trap 'exit 143' TERM
 # srv ARGS...: server.sh in the copy. Sets OUT and RC. Extra variables go
 # before it through env, e.g. "srv_env COMPOSE_FILE=x -- up".
 srv() {
-  OUT=$(cd "$WORK" && ./scripts/server.sh "$@" 2>&1)
+  OUT=$(cd "$WORK" && ./scripts/server.sh "$@" 2>&1 </dev/null)
+  RC=$?
+}
+# A first run: no record yet, and the operator types that it is a new world.
+srv_first() {
+  rm -f "${SETTINGS:?}/world-state"
+  OUT=$(printf 'new world\n' | (cd "$WORK" && ./scripts/server.sh data-init) 2>&1)
   RC=$?
 }
 srv_env() {
@@ -166,7 +174,7 @@ mkdir -p "$WORK/config" "$WORK/scripts/lib" "$WORK/runtime" || exit 1
 cp "$ROOT/Makefile" "$ROOT/.env.example" "$ROOT/.gitignore" "$ROOT/VERSION" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
-cp "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
+cp "$ROOT/scripts/lib/"*.sh "$WORK/scripts/lib/" || exit 1
 # Stand-in preflight: the real one is tested by "make test".
 cat >"$WORK/scripts/preflight.sh" <<'EOF'
 #!/bin/bash
@@ -178,6 +186,8 @@ chmod +x "$WORK/scripts/preflight.sh" "$WORK/scripts/server.sh"
 sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./runtime/data|" "$ROOT/.env.example" >"$SETTINGS/.env"
 chmod 600 "$SETTINGS/.env"
 reset_compose
+# This Mac may run the world: the record itself is tested by test-play-block.sh.
+test_record "$WORK" active || exit 1
 
 say "Data folder rules for make up"
 rm -rf "$DATA"
@@ -350,24 +360,25 @@ expect "data-init on an existing world does nothing" 0 'Nothing to do'
 rm -rf "$DATA"
 mkdir -p "$DATA"
 printf 'keep me\n' >"$DATA/other.txt"
-srv data-init
+srv_first
 expect "data-init refuses a folder with files but no world" 1 'holds files but no saved world' nocontainer
 [ "$(cat "$DATA/other.txt")" = "keep me" ] && [ ! -e "$DATA/world" ] && pass "  the folder was not changed" || fail "  the folder was not changed"
 
 rm -rf "$DATA"
+rm -f "${SETTINGS:?}/world-state"
 srv_env STUB_PREFLIGHT_RC=1 -- data-init
 expect "data-init stops at a failed preflight" 1 'Preflight did not pass' nocontainer
 [ ! -e "$DATA" ] && pass "  the folder was not created" || fail "  the folder was not created"
 
 set_env MC_DATA_DIR "$T/no-parent/data"
-srv data-init
+srv_first
 expect "data-init refuses a folder whose parent is missing (outside the repository)" 1 'folder that should contain the data folder does not exist' nocontainer
 [ ! -e "$T/no-parent" ] && pass "  nothing was created" || fail "  nothing was created"
 set_env MC_DATA_DIR ./runtime/data
 
 sed 's|^      VERSION: .*|      VERSION: "26.2"|' "$ROOT/compose.minecraft.yaml" >"$WORK/compose.minecraft.yaml"
 rm -rf "$DATA"
-srv data-init
+srv_first
 expect "data-init: a failed container check removes the container" 1 'FAIL  Paper build' nocontainer
 [ ! -e "$DATA" ] && pass "  the empty folder it created was removed" || fail "  the empty folder it created was removed"
 reset_compose

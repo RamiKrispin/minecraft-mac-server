@@ -110,6 +110,8 @@ finish() {
 
 OUT="" RC=0
 mk() { OUT=$(cd "$WORK" && make --no-print-directory "$@" 2>&1); RC=$?; printf '%s\n' "--- make $*" "$OUT" >>"$T/make.log"; }
+# The first world: there is no record yet, and the operator types that it is new.
+mk_first() { OUT=$(cd "$WORK" && printf 'new world\n' | make --no-print-directory data-init 2>&1); RC=$?; printf '%s\n' "--- make data-init" "$OUT" >>"$T/make.log"; }
 expect() { # expect NAME WANT_RC PATTERN
   if [ "$RC" -eq "$2" ] && printf '%s\n' "$OUT" | grep -Eq -- "$3"; then
     pass "$1"
@@ -186,7 +188,7 @@ if ! grep -qx "name: $PROJECT" "$WORK/compose.yaml"; then
 fi
 note "Temporary copy, project $PROJECT. A first boot downloads the server files."
 
-mk data-init
+mk_first
 expect "make a disposable world (make data-init)" 0 'data-init: done' || finish
 # A made-up account the server already knows, so it needs no lookup.
 printf '[{"name":"McmsTestOne","uuid":"11111111-1111-4111-8111-111111111111","expiresOn":"2099-01-01 00:00:00 +0000"}]\n' >"$WORK/runtime/data/usercache.json"

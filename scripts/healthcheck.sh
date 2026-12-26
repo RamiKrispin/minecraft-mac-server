@@ -5,6 +5,7 @@
 # Usage:  scripts/healthcheck.sh      Through make:  make health
 #
 # One line per check, PASS, WARN, or FAIL:
+#   - this Mac's record allows it to run the world (ADR-014);
 #   - the server container is running and healthy, and was not restarted by
 #     Docker after a crash;
 #   - the running Java, Minecraft, and Paper versions match the pins;
@@ -78,6 +79,17 @@ hc_config() {
   fi
   # The real server's name, whatever the shell says (as in "make inspect").
   project_name_only
+}
+
+hc_record() {
+  ws_load
+  if ws_allows_play; then
+    pass "This Mac may run its world (record: active)"
+  else
+    fail "This Mac may run its world"
+    note "The record: $(ws_describe)."
+    note "$(ws_next)"
+  fi
 }
 
 hc_server() {
@@ -335,6 +347,7 @@ hc_main() {
   printf 'Health check (make health), %s, read-only\n' "$(date '+%Y-%m-%d %H:%M')"
   section "Server"
   hc_config
+  hc_record
   hc_server
   hc_running
   section "Disk and backups"

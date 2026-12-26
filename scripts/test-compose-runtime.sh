@@ -81,7 +81,7 @@ cp "$ROOT/compose.yaml" "$ROOT/compose.minecraft.yaml" "$ROOT/Makefile" \
   "$ROOT/.env.example" "$ROOT/.gitignore" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$WORK/scripts/" || exit 1
-cp "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
+cp "$ROOT/scripts/lib/"*.sh "$WORK/scripts/lib/" || exit 1
 # A throwaway .env from the example, with a test data folder.
 sed "s|^MC_DATA_DIR=.*|MC_DATA_DIR=./data|" "$ROOT/.env.example" >"$SETTINGS/.env"
 chmod 600 "$SETTINGS/.env"

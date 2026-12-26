@@ -1,0 +1,115 @@
+#!/bin/bash
+# May this Mac run its world? (ADR-014)
+#
+# Usage:
+#   scripts/world.sh claim    once, on a Mac that ran its world before 0.1.1:
+#                             record that this Mac runs it
+#   scripts/world.sh status   read-only: the record, what a move left here, and
+#                             the next command
+# Through make:  make world-claim | make move-status
+#
+# "claim" writes a record only when there is none, the data folder holds a saved
+# world, nothing from a move between Macs is here, and the operator types that no
+# other Mac runs this world. It never replaces a record, also not a damaged one,
+# and it does not touch the world or the server, which may be running.
+#
+# Exit code: 0 done (status: always), 1 refused or failed, 2 usage error.
+# Must run on the stock macOS /bin/bash 3.2.
+
+set -u
+
+WD_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P) || exit 1
+# shellcheck source=server.sh
+. "$WD_DIR/server.sh" || exit 1
+
+wd_claim() {
+  local id
+  printf 'Record that this Mac runs its world (make world-claim)\n'
+  section "Configuration"
+  check_overrides || return 1
+  resolve_config || return 1
+  pass "Data folder: $(show_path "$SRV_DATA")"
+
+  section "World record"
+  ws_load
+  if ws_allows_play; then
+    pass "This Mac already has its record. Nothing to do; nothing was changed."
+    note "$(ws_next)"
+    return 0
+  fi
+  if [ "$WS_STATUS" != missing ]; then
+    ws_refuse
+    return 1
+  fi
+  check_not_shut_away || return 1
+  check_no_move_traces || return 1
+  world_state "$SRV_DATA"
+  if [ "$SRV_STATE" != world ]; then
+    refuse_state_for_up
+    return 1
+  fi
+  pass "No record yet, and a saved world at $(show_path "$SRV_DATA")/$SRV_WORLD"
+
+  section "Confirm"
+  info "Only one Mac may run a world. If this world was copied or moved to another Mac and is played there, stop now."
+  ws_typed "$WS_CLAIM_PHRASE" || return 1
+  # Again: the question may have waited for a long time.
+  check_no_move_traces || return 1
+  id=$(ws_new_world_id) || refuse "A world ID could not be made" || return 1
+  if ! ws_create active "$id" none; then
+    refuse "The world record could not be written: $WS_ERROR" "Run 'make move-status'."
+    return 1
+  fi
+  pass "Recorded: this Mac runs this world"
+  printf "\nworld-claim: done. Next: 'make backup', so that a backup names this world, and 'make up'.\n"
+  printf 'Backups from before now do not name their world. Restoring one asks you to confirm it.\n'
+}
+
+wd_status() {
+  local traces="" line
+  printf 'World record and move (read-only: nothing is changed)\n\n'
+  ws_load
+  printf '  Settings:          %s\n' "$(settings_show)"
+  printf '  State:             %s\n' "$(ws_describe)"
+  if [ "$WS_STATUS" = ok ]; then
+    [ "$WS_WORLD" = none ] || printf '  World ID:          %s\n' "$WS_WORLD"
+    [ "$WS_ATTEMPT" = none ] || printf '  Destination code:  %s\n' "$WS_ATTEMPT"
+    if [ "$WS_STATE" != active ] && [ "$WS_STEP" != none ]; then
+      printf '  Last step started: %s\n' "$WS_STEP"
+    fi
+    printf '  Last change:       %s\n' "$WS_UPDATED"
+  fi
+  if check_overrides >/dev/null 2>&1 && resolve_config >/dev/null 2>&1; then
+    printf '  Data folder:       %s\n' "$(show_path "$SRV_DATA")"
+    traces=$(ws_move_traces "$SRV_DATA" "$(backup_dir_path)")
+  else
+    warn "The data folder is not known: the configuration does not resolve ('make config' says why)"
+  fi
+  if [ -n "$traces" ]; then
+    printf '  Files of a move:\n'
+    while IFS= read -r line; do
+      printf '    %s\n' "$(show_path "$line")"
+    done <<EOT
+$traces
+EOT
+  fi
+  printf '\n  Next: %s\n' "$(ws_next)"
+  return 0
+}
+
+wd_main() {
+  cd "$SRV_ROOT" || return 1
+  case "$#:${1:-}" in
+    1:claim) wd_claim ;;
+    1:status) wd_status ;;
+    *)
+      printf 'Usage: scripts/world.sh claim|status   (make world-claim, make move-status)\n' >&2
+      return 2
+      ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  wd_main "$@"
+  exit $?
+fi

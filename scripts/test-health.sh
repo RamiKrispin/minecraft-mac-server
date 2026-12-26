@@ -56,6 +56,8 @@ say "Health check tests (scripts/healthcheck.sh), $(date '+%Y-%m-%d %H:%M:%S %Z'
 say "Commit: $(git -C "$ROOT" rev-parse --short HEAD) on $(git -C "$ROOT" rev-parse --abbrev-ref HEAD), $(git -C "$ROOT" status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
 say ""
 
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 mkdir -p "$BASE/config" "$BASE/scripts/lib" "$BIN" || exit 1
 cp "$ROOT/Makefile" "$ROOT/compose.yaml" "$ROOT/compose.minecraft.yaml" "$ROOT/VERSION" "$BASE/" || exit 1
 cp "$ROOT/config/versions.env" "$BASE/config/" || exit 1
@@ -186,6 +188,7 @@ new_case() {
   mkdir -p "$DATA/world" "$DEST" "${LOG%/*}" || exit 1
   printf 'level\n' >"$DATA/world/level.dat"
   printf 'MC_DATA_DIR=./runtime/data\nMC_BACKUP_DIR=./runtime/backups\nTAILSCALE_NAME=%s\n' "$SENTINEL" >"$MC_CONFIG_DIR/.env"
+  test_record "$WORK" active || exit 1
   cat >"$FAKE/config" <<CONFIG
 name: minecraft-mac-server
 services:

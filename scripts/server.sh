@@ -12,6 +12,10 @@
 # Through make:  make up | make data-init | make stop | make logs | make inspect
 #
 # Safety rules this script keeps (decision 2, v0.0.1 review F5 and F6):
+#   - Play needs this Mac's record (scripts/lib/world-state.sh, ADR-014). "up"
+#     starts only when it says "active", "data-init" only for a first world. It is
+#     read first, and again just before the container starts. A missing or
+#     damaged record refuses.
 #   - "up" starts only when <data folder>/world/level.dat is present. A missing,
 #     unreadable, or empty folder is refused, never turned into a new world.
 #   - "data-init" is the only command that creates the data folder, and only a
@@ -48,6 +52,11 @@ SRV_ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && p
 # Where this Mac's settings are (SETTINGS_ENV), outside the repository.
 # shellcheck source=lib/settings.sh
 . "$SRV_ROOT/scripts/lib/settings.sh" || exit 1
+# The identifier of this Mac, and whether it may run its world.
+# shellcheck source=lib/archive.sh
+. "$SRV_ROOT/scripts/lib/archive.sh" || exit 1
+# shellcheck source=lib/world-state.sh
+. "$SRV_ROOT/scripts/lib/world-state.sh" || exit 1
 
 SRV_SERVICE=minecraft
 SRV_WORLD=world               # must match LEVEL in compose.minecraft.yaml (checked on the container)
@@ -78,6 +87,8 @@ PIN_PAPER=""
 PIN_JAVA=""
 # A container this run created and has not started yet (removed on Control-C).
 SRV_PENDING_CID=""
+# The ID of the world this run may start, from the record.
+SRV_WORLD_ID=""
 
 # --- Output -----------------------------------------------------------------
 
@@ -329,6 +340,75 @@ create_data_folder() {
       ;;
   esac
   pass "Created the data folder: $p"
+}
+
+# --- The world record ---------------------------------------------------------
+
+# Refuses unless the record says that this Mac may run its world. Sets
+# SRV_WORLD_ID.
+check_may_play() {
+  SRV_WORLD_ID=""
+  ws_load
+  if ! ws_allows_play; then
+    ws_refuse
+    # Docker may have brought back a container from before the record changed.
+    if [ "$WS_STATUS" != missing ] && docker_running && find_container >/dev/null 2>&1 && [ -n "$SRV_CID" ] &&
+      container_status "$SRV_CID" && [ "$ST_STATUS" = running ]; then
+      note "The server is running all the same. Run 'make stop'."
+    fi
+    return 1
+  fi
+  check_not_shut_away || return 1
+  SRV_WORLD_ID=$WS_WORLD
+  pass "This Mac may run its world (record: active)"
+}
+
+# A folder that a move renamed or keeps waiting is never opened for play.
+check_not_shut_away() {
+  ws_shut_away "$SRV_DATA" || return 0
+  refuse "The data folder belongs to a move between Macs: $(show_path "$SRV_DATA")" \
+    "A folder named .moved- or .incoming- is a second copy of a world. Set MC_DATA_DIR in .env to the folder of this Mac's own world."
+}
+
+# The record once more, just before the container starts: a move, or another
+# command, may have changed it since. MODE is up or data-init.
+record_still_allows() {
+  local want=active
+  [ "$1" != data-init ] || want=creating
+  ws_load
+  if [ "$WS_STATUS" = ok ] && [ "$WS_STATE" = "$want" ] && [ -n "$SRV_WORLD_ID" ] && [ "$WS_WORLD" = "$SRV_WORLD_ID" ]; then
+    pass "The record still allows it"
+    return 0
+  fi
+  refuse "The world record changed while the server was being prepared" "It is now: $(ws_describe)" "Run 'make move-status'."
+}
+
+# MC_BACKUP_DIR as an absolute path, or "": the shell first, then .env.
+backup_dir_path() {
+  local d
+  d=${MC_BACKUP_DIR:-$(sed -n 's/^MC_BACKUP_DIR=//p' "$SETTINGS_ENV" 2>/dev/null | tail -1 | tr -d '\r')}
+  case "$d" in
+    '') ;;
+    /*) printf '%s' "$d" ;;
+    *) printf '%s/%s' "$SRV_ROOT" "${d#./}" ;;
+  esac
+}
+
+# Without a record, anything left by a move means that the record was lost, not
+# that there never was one.
+check_no_move_traces() {
+  local traces line
+  traces=$(ws_move_traces "$SRV_DATA" "$(backup_dir_path)")
+  [ -n "$traces" ] || return 0
+  refuse "There is no world record, but files of a move between Macs are here"
+  while IFS= read -r line; do
+    note "$(show_path "$line")"
+  done <<EOF
+$traces
+EOF
+  note "The record was probably lost during a move, so this Mac may not be the one that runs the world."
+  note "Nothing was changed. See 'make up says this Mac may not run the world' in docs/09-troubleshooting.md."
+  return 1
 }
 
 # --- Docker -----------------------------------------------------------------
@@ -752,6 +832,10 @@ gate_and_start() {
     remove_unstarted "$SRV_CID"
     return 1
   fi
+  if ! record_still_allows "$mode"; then
+    remove_unstarted "$SRV_CID"
+    return 1
+  fi
   if ! docker start "$SRV_CID" >/dev/null 2>&1; then
     SRV_PENDING_CID=""
     fail "Start the container"
@@ -818,6 +902,9 @@ cmd_up() {
   resolve_config || return 1
   pass "Configuration resolved (project $SRV_PROJECT)"
 
+  section "World record"
+  check_may_play || return 1
+
   section "Data folder"
   world_state "$SRV_DATA"
   if [ "$SRV_STATE" != world ]; then
@@ -871,8 +958,57 @@ cmd_up() {
   [ $? -eq 0 ] || return 1
 }
 
+# Takes back the record this run made, when nothing was started: only if it is
+# still that record, and there is no world.
+forget_first_world() {
+  ws_load
+  world_state "$SRV_DATA"
+  [ "$WS_STATUS" = ok ] && [ "$WS_STATE" = creating ] && [ "$WS_WORLD" = "$SRV_WORLD_ID" ] || return 0
+  case "$SRV_STATE" in
+    missing | empty) rm -f "${WS_FILE:?}" && note "The record of this run was removed too." ;;
+  esac
+}
+
+# The record, for data-init. Sets SRV_FIRST to 1 when there is none yet and
+# the operator still has to confirm a new world.
+data_init_record() {
+  SRV_FIRST=0
+  ws_load
+  case "$WS_STATUS:$WS_STATE" in
+    ok:active)
+      check_not_shut_away || return 1
+      pass "This Mac may run its world (record: active)"
+      ;;
+    ok:creating)
+      check_not_shut_away || return 1
+      SRV_WORLD_ID=$WS_WORLD
+      pass "The first world was started before and is not finished; going on with it"
+      ;;
+    missing:*)
+      check_not_shut_away || return 1
+      check_no_move_traces || return 1
+      SRV_FIRST=1
+      info "No record yet, as on a first run"
+      ;;
+    *)
+      ws_refuse
+      return 1
+      ;;
+  esac
+}
+
+# The world of a data-init is on the disk and the server is stopped: from now on
+# this Mac may run it.
+finish_first_world() {
+  if ! ws_update active "$SRV_WORLD_ID" none; then
+    refuse "The world record could not be updated: $WS_ERROR" "The world itself is saved. Run 'make data-init' again."
+    return 1
+  fi
+  pass "Recorded: this Mac runs this world"
+}
+
 cmd_data_init() {
-  local created=0 p
+  local created=0 recorded=0 p
   timeout_setting || return 2
   printf 'Create the first world (make data-init)\n'
   section "Configuration"
@@ -881,10 +1017,47 @@ cmd_data_init() {
   pass "Configuration resolved (project $SRV_PROJECT)"
   p=$(show_path "$SRV_DATA")
 
+  section "World record"
+  data_init_record || return 1
+
   section "Data folder"
   world_state "$SRV_DATA"
+  if [ "$SRV_FIRST" -eq 1 ] && [ "$SRV_STATE" = world ]; then
+    refuse "There is already a saved world at $p/$SRV_WORLD, but no record that this Mac may run it" \
+      "If this Mac runs it since before 0.1.1, run 'make world-claim' once. Nothing was changed."
+    return 1
+  fi
+  if [ "$WS_STATE" = active ]; then
+    case "$SRV_STATE" in
+      missing | empty | no-world)
+        # A new world here would take the place of the one the record names.
+        refuse "This Mac has a world, but it is not in the data folder: $p" \
+          "Check MC_DATA_DIR in .env. If the folder is on an external drive, connect it." \
+          "If the world is lost, put a backup back with 'make restore'." \
+          "For a separate new world, use another settings folder (MC_CONFIG_DIR) with its own data folder."
+        return 1
+        ;;
+    esac
+  fi
   case "$SRV_STATE" in
     world)
+      if [ "$WS_STATE" = creating ]; then
+        find_container || return 1
+        if [ -n "$SRV_CID" ]; then
+          container_status "$SRV_CID" || return 1
+          case "$ST_STATUS" in
+            created | exited) ;;
+            *)
+              refuse "The server that makes the first world is still $ST_STATUS" "When 'make logs' shows Done, run 'make stop', then 'make data-init' again."
+              return 1
+              ;;
+          esac
+        fi
+        pass "The first world is saved at $p/$SRV_WORLD"
+        finish_first_world || return 1
+        note "Run 'make up' to start the server."
+        return 0
+      fi
       pass "A saved world is already at $p/$SRV_WORLD. Nothing to do; it was not changed."
       note "Run 'make up' to start the server."
       return 0
@@ -923,9 +1096,26 @@ cmd_data_init() {
   section "Preflight"
   run_preflight || return 1
 
+  if [ "$SRV_FIRST" -eq 1 ]; then
+    section "A new world"
+    check_no_move_traces || return 1
+    info "This creates a new, empty world on this Mac. If you want to move a world here from another Mac, stop now and run 'make move-prepare'."
+    ws_typed "$WS_NEW_PHRASE" || return 1
+    SRV_WORLD_ID=$(ws_new_world_id) || refuse "A world ID could not be made" || return 1
+    if ! ws_create creating "$SRV_WORLD_ID" none; then
+      refuse "The world record could not be written: $WS_ERROR" "Nothing was created."
+      return 1
+    fi
+    recorded=1
+    pass "Recorded: the first world is being created"
+  fi
+
   section "Create the data folder"
   if [ "$SRV_STATE" = missing ]; then
-    create_data_folder "$SRV_DATA" || return 1
+    if ! create_data_folder "$SRV_DATA"; then
+      [ "$recorded" -eq 0 ] || forget_first_world
+      return 1
+    fi
     created=1
   else
     info "Using the existing empty folder"
@@ -943,6 +1133,7 @@ cmd_data_init() {
       if [ "$created" -eq 1 ] && rmdir "$SRV_DATA" 2>/dev/null; then
         note "The data folder this run created was empty and was removed."
       fi
+      [ "$recorded" -eq 0 ] || forget_first_world
       return 1
       ;;
     *) return 1 ;;
@@ -956,6 +1147,7 @@ cmd_data_init() {
     return 1
   fi
   pass "Saved world created: $p/$SRV_WORLD/level.dat"
+  finish_first_world || return 1
   printf '\ndata-init: done. The server is stopped. Run '"'"'make up'"'"' to start it.\n'
 }
 
@@ -1027,6 +1219,10 @@ cmd_inspect() {
     return 0
   fi
   printf '  Settings:      %s\n' "$(settings_show)"
+  ws_load
+  printf '  World record:  %s\n' "$(ws_describe)"
+  [ -z "$WS_WORLD" ] || [ "$WS_WORLD" = none ] || printf '  World ID:      %s\n' "$WS_WORLD"
+  ws_allows_play || note "$(ws_next)"
   if ! settings_ready "$SRV_ROOT"; then
     fail "$SETTINGS_WHY"
     note "$SETTINGS_FIX"

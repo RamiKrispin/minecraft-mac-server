@@ -381,7 +381,7 @@ leaked_password() {
 # --- backup -----------------------------------------------------------------
 
 cmd_backup() {
-  local label=${1:-manual} role size stamp name commit mac_id leak sum state=stopped
+  local label=${1:-manual} role size stamp name commit mac_id leak sum state=stopped world_line=""
   if ! [[ "$label" =~ $AR_LABEL_RE ]]; then
     printf 'The label may hold letters, digits, ".", "_", and "-", up to 50 characters, and starts with a letter or digit.\n' >&2
     return 2
@@ -441,6 +441,15 @@ cmd_backup() {
   fi
   commit=$(git -C "$SRV_ROOT" rev-parse HEAD 2>/dev/null) || commit=unknown
   mac_id=$(ar_mac_id) || mac_id=unknown
+  # The ID of the world, so that a restore on another Mac can refuse it. Only from
+  # a record that says that this Mac runs it: a guess would be worse than none.
+  ws_load
+  if ws_allows_play; then
+    world_line=$'\n'"world_id=$WS_WORLD"
+  else
+    warn "This backup does not record which world it holds ($(ws_describe))"
+    note "It is complete all the same. Restoring it will ask you to confirm the world. $(ws_next)"
+  fi
   if ! ar_write_manifest "$BK_TMP/stage" <<EOT; then
 created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 label=$label
@@ -450,7 +459,7 @@ MINECRAFT_IMAGE=$PIN_IMAGE
 MINECRAFT_VERSION=$PIN_MINECRAFT
 PAPER_BUILD=$PIN_PAPER
 JAVA_MAJOR=$PIN_JAVA
-world=$SRV_WORLD
+world=$SRV_WORLD$world_line
 role=${role:-unknown}
 mac_id=$mac_id
 server_state=$state

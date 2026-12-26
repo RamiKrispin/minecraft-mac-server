@@ -130,7 +130,7 @@ make_copy() { # make_copy DIR PROJECT PORT
   cp "$ROOT/Makefile" "$1/" &&
     cp "$ROOT/config/versions.env" "$1/config/" &&
     cp "$ROOT/scripts/server.sh" "$ROOT/scripts/players.sh" "$1/scripts/" &&
-    cp "$ROOT/scripts/lib/settings.sh" "$1/scripts/lib/" || return 1
+    cp "$ROOT/scripts/lib/"*.sh "$1/scripts/lib/" || return 1
   sed "s/^name: .*/name: $2/" "$ROOT/compose.yaml" >"$1/compose.yaml"
   sed "s/published: \"25565\"/published: \"$3\"/" "$ROOT/compose.minecraft.yaml" >"$1/compose.minecraft.yaml"
   sed -e 's/^MC_HEAP_SIZE=.*/MC_HEAP_SIZE=1G/' -e 's/^MINECRAFT_EULA=.*/MINECRAFT_EULA=TRUE/' "$ROOT/.env.example" >"$SETTINGS/.env"

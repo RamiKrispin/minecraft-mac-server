@@ -42,6 +42,8 @@ case "$#:${1:-}" in
 esac
 TEST_PROJECT="mcms-sch-$$"
 TEST_LABEL="local.minecraft-mac-server.backup-test-$$"
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 REAL_LABEL=local.minecraft-mac-server.backup
 DOMAIN="gui/$(id -u)"
 RESULT_REL="tmp/test-results/backup-schedule-$(date +%Y%m%d-%H%M%S).txt"
@@ -189,6 +191,7 @@ printf '| Mac role | development |\n' >"$SETTINGS/site-profile.md"
 # The copy is a Git repository of its own, so the manifest's commit line works.
 (cd "$WORK" && git init -q && git add -A >/dev/null 2>&1 && git -c user.name=t -c user.email=t@t commit -qm t) >/dev/null 2>&1
 make_data
+test_record "$WORK" active || exit 1
 mkdir -p "$DEST"
 
 # The stand-in launchctl keeps its state in files and records every call.

@@ -131,6 +131,8 @@ finish() {
 
 OUT="" RC=0
 mk() { OUT=$(cd "$WORK" && make --no-print-directory "$@" 2>&1); RC=$?; printf '%s\n' "--- make $*" "$OUT" >>"$T/make.log"; }
+# The first world: there is no record yet, and the operator types that it is new.
+mk_first() { OUT=$(cd "$WORK" && printf 'new world\n' | make --no-print-directory data-init 2>&1); RC=$?; printf '%s\n' "--- make data-init" "$OUT" >>"$T/make.log"; }
 expect() { # expect NAME WANT_RC PATTERN
   if [ "$RC" -eq "$2" ] && printf '%s\n' "$OUT" | grep -Eq -- "$3"; then
     pass "$1"
@@ -240,7 +242,7 @@ note "Temporary copy, project $PROJECT. A first boot downloads the server files.
 
 say ""
 say "=== 1. The world before the upgrade, and its pre-upgrade backup"
-mk data-init
+mk_first
 expect "make a disposable world with the current pins (make data-init)" 0 'data-init: done' || finish
 mk up
 expect "start it (make up): Paper build $PIN_PAPER runs" 0 "Running Paper build $PIN_PAPER " || finish

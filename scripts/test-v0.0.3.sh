@@ -306,7 +306,9 @@ at02() {
   grep -qx "name: $TEST_PROJECT" "$WORK/compose.yaml" || { fail "AT-02: the copy has its own project name"; return; }
   note "Temporary copy, project $TEST_PROJECT (a first boot downloads the server files)."
 
-  mk data-init
+  # There is no record yet: the operator types that this is a new world.
+  OUT=$(cd "$WORK" && printf 'new world\n' | MC_CONFIG_DIR="$SETTINGS" make --no-print-directory data-init 2>&1)
+  RC=$?
   expect "AT-02: make a disposable world (make data-init)" 0 'data-init: done'
   [ "$RC" -eq 0 ] || return
   mk up
