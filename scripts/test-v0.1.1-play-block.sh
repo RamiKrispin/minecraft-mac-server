@@ -9,8 +9,9 @@
 # of them boot a small test server next to yours, on a free port or on none.
 #
 # Not run here, because it needs port 25565 and so your server stopped: the parts
-# of lifecycle, restore, and backup that boot a server on the real port, and the
-# older release checks. "scripts/test-v0.1.0-all.sh --stop-server" runs those.
+# of lifecycle, restore, and backup that boot a server on the real port. This runs
+# them, and stops and starts your server by itself:
+#   scripts/test-all.sh --stop-server --only v0.0.2,restore,backup,schedule
 #
 # Every suite prints PASS, FAIL, or SKIP. A skip that is not listed in EXPECTED
 # below counts against the result. Results: tmp/test-results/ (ignored by Git).
