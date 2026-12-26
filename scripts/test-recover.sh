@@ -22,8 +22,6 @@ export LC_ALL=C
 ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P) || exit 1
 REAL_PROJECT=minecraft-mac-server
 TEST_PROJECT="mcms-rc-$$"
-RESULT_REL="tmp/test-results/recover-$(date +%Y%m%d-%H%M%S).txt"
-RESULT="$ROOT/$RESULT_REL"
 BOOT=1
 FAST=1
 case "$#:${1:-}" in
@@ -32,6 +30,9 @@ case "$#:${1:-}" in
   1:--boot-only) FAST=0 ;;
   *) echo "Usage: scripts/test-recover.sh [--no-boot | --boot-only]" >&2; exit 2 ;;
 esac
+# The two halves may start in the same second, so each has a name of its own.
+RESULT_REL="tmp/test-results/recover-$(date +%Y%m%d-%H%M%S)$(printf '%s' "${1:-}" | sed 's/^-//').txt"
+RESULT="$ROOT/$RESULT_REL"
 
 unset MC_BIND_ADDRESS MC_DATA_DIR MC_BACKUP_DIR MC_HEAP_SIZE DOCKER_VM_MEMORY \
   TAILSCALE_NAME RCON_PASSWORD MINECRAFT_EULA MINECRAFT_IMAGE MINECRAFT_VERSION \
