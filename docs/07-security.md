@@ -84,7 +84,7 @@ Restoring a backup brings back the allowlist and operators of that time. Review 
 
 The pinned image always writes the generated password to `/data/.rcon-cli.env`, `/data/.rcon-cli.yaml`, and the `rcon.password` line of `/data/server.properties`, which are inside the world data folder on the Mac. They are readable by anyone who can read that folder. The password changes at every start, so a leaked old value stops working after a restart.
 
-Never share a raw copy of the data folder, including a `.before-restore-<time>` folder that `make restore` left behind or a `.moved-<time>` folder that a move left behind. To hand the world to someone, use a backup made by `make backup`. To move it to another Mac, follow [Move to another Mac](08-operations.md#move-to-another-mac).
+Never share a raw copy of the data folder, including the folders that other commands leave behind: `.before-restore-<time>` (`make restore`, `make world-recover`), `.moved-<time>-<code>` (`make move-out`), and `.before-move-<time>` (`make move-in`). To hand the world to someone, use a backup made by `make backup`. To move it to another Mac, follow [Move to another Mac](08-operations.md#move-to-another-mac).
 
 ## What backups leave out
 

@@ -25,7 +25,7 @@ About 30 minutes. Choose a time when nobody is playing and you can stay at the M
 - [ ] Do the weekly list.
 - [ ] Run `make restore-test`. It loads the newest backup in a separate temporary server and does not touch your world.
 - [ ] Check the size of the backup folder. Delete old `pre-upgrade` backups, but keep those of the last two upgrades.
-- [ ] Delete `.before-restore-` folders you are sure you no longer need. They hold secrets, so do not share or keep them elsewhere.
+- [ ] Delete `.before-restore-` and `.before-move-` folders you are sure you no longer need. They hold secrets, so do not share or keep them elsewhere.
 - [ ] Remove players who no longer play with `make player-remove NAME=<name>`, and operator rights nobody needs with `make op-remove NAME=<name>`.
 - [ ] Install macOS and Docker Desktop updates. Run `make backup` and `make stop` first, and `make up` and `make health` afterwards.
 - [ ] Run `make preflight`. It checks the power, firewall, and Docker settings, free space, and your `.env` again, because an update can change them.

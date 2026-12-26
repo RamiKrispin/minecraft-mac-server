@@ -573,6 +573,8 @@ On the **old Mac**:
    make move-prepare
    ```
 
+   On a Mac without a world it asks nothing. If this Mac runs a world of its own, it asks you to type `close the world on this Mac`: that world is kept, but cannot be played any more. If this Mac once gave its world to another Mac, it asks for `the other Mac has the world now`; see [Move back](#move-back). Anything else changes nothing.
+
 2. **Old Mac.** See what would happen, then do it. Use your own code, coordinates, and words:
 
    ```bash
@@ -612,7 +614,7 @@ Until 0.2.0 only the Mac that runs the server can join, so the new Mac needs its
 2. The copied backup has the checksum that the handoff file records.
 3. In a temporary server, the sign is there, the versions match, and the allowlist and operators match the old Mac.
 4. The handoff file was written for this destination code.
-5. The move is recorded as complete. Only then is the world moved into the data folder. A world that was already there is kept.
+5. The move is recorded as complete. Only then is the world moved into the data folder. What was in the data folder is kept as `<folder>.before-move-<time>`.
 
 `make move-in DRY_RUN=1` with the same `FROM=` or `BACKUP=` changes nothing.
 
@@ -637,8 +639,8 @@ Both Macs must be on the same home network.
    make move-in FROM=<user>@<old-mac>.local
    ```
 
-3. It shows the old Mac's fingerprint. Compare it with the one `make move-out` printed. Type the password only if they match.
-4. It asks for the password once and saves no password and no key. A cut-off copy never gets its final name, and running the command again fetches that file again.
+3. It shows the old Mac's fingerprint. Compare it with the one `make move-out` printed. Only if they are the same, type `the fingerprints match`.
+4. It asks for the old Mac's password once and saves no password and no key. A cut-off copy never gets its final name, and running the command again fetches that file again.
 5. **Old Mac:** turn **Remote Login** off again, unless it was already on before the move. `make move-status` warns while it is still on after a move.
 
 The scripts never turn Remote Login on or off. While it is on, the old Mac accepts SSH from other devices on the network. If Tailscale runs on that Mac, its approved devices may reach it too.
@@ -743,13 +745,14 @@ Then run `make backup-schedule-status`, and `make backup-schedule` if the schedu
 
 ### Move back
 
-Moving back is a new move in the other direction, with a fresh backup from the Mac that has the world now: `make move-prepare` on the Mac that gets it, `make move-out` on the Mac that has it, then `make move-in`. Use the settings folder that the Mac used before. Over the network, Remote Login goes on the Mac that gives the world away.
+Moving back is a new move in the other direction, with a fresh backup from the Mac that has the world now: `make move-prepare` on the Mac that gets it, `make move-out` on the Mac that has it, then `make move-in`. `make move-prepare` asks you to type `the other Mac has the world now`: do that only when the move to the other Mac was completed. Use the settings folder that the Mac used before. Over the network, Remote Login goes on the Mac that gives the world away.
 
 Never bring back the old `.moved-` folder. It is out of date.
 
 ### After a completed move
 
 - **Old data folder:** the old Mac renamed it to `<folder>.moved-<time>-<destination code>`. It holds secrets, so do not share it. Delete it when the new Mac has run for a while and has its own verified backup.
+- **What was on the new Mac before:** a data folder that was there is kept as `<folder>.before-move-<time>`, and a damaged copy of a move file as `<file>.damaged-<time>` in the backup folder. Delete them when you are sure.
 - **Move files:** they hold player names. Delete the copies in the `move` folder, Downloads, and on the drive. Keep the `pre-move` backup.
 
 ### A development world after a move
