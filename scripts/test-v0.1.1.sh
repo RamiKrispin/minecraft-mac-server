@@ -176,6 +176,9 @@ suite() { # suite NAME SCRIPT [ARG...]
   script=$(grep -Eo 'test-all-[0-9]{8}-[0-9]{6}' "$LOGS/$name.log" | tail -1)
   [ -z "$script" ] || [ ! -d "tmp/test-results/$script" ] || cp -R "tmp/test-results/$script" "$LOGS/$name"
 }
+# The restore suite counts every container of a restore test on this Mac, so it waits
+# for the test server of another suite.
+restore_locked() { boot_lock && suite restore test-restore.sh --no-boot; boot_unlock; }
 # What a suite leaves out here on purpose. Every other skip counts.
 #   without a server    the server part is a run of its own, or needs --stop-server
 #   others              shellcheck is not on a stock Mac; commands of later releases
@@ -262,7 +265,7 @@ run_suites() {
       suite schedule test-backup-schedule.sh --no-launchd
       suite players test-players.sh --no-boot
       suite play-block test-play-block.sh --no-boot
-      suite restore test-restore.sh --no-boot
+      restore_locked
     fi) &
   wait
   for name in "$LOGS"/*.rc; do judge "$(basename "$name" .rc)"; done

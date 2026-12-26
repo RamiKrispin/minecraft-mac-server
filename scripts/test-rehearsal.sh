@@ -459,7 +459,7 @@ there_and_back() {
 
   if git -C "$ROOT" rev-parse -q --verify v0.1.0 >/dev/null; then
     on old
-    mkdir "$HERE/v010" && git -C "$ROOT" archive v0.1.0 | tar -x -C "$HERE/v010"
+    mkdir "$HERE/v010" && git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive v0.1.0 | tar -x -C "$HERE/v010"
     sed -i '' "s/^name: .*/name: $PROJECT/" "$HERE/v010/compose.yaml"
     sed -i '' "s/published: \"25565\"/published: \"$PORT\"/" "$HERE/v010/compose.minecraft.yaml"
     WORK="$HERE/v010"
@@ -1061,13 +1061,16 @@ versions_of() {
 }
 # What differs between two data folders in the world and the player files. A backup
 # leaves out what the server makes again: programs, caches, logs, the session lock,
-# and the console password.
+# and the values of the secret settings (AR_SECRET_PROPERTIES in lib/archive.sh).
 world_diff() {
+  local secret
   diff -rq -x session.lock "$1/world" "$2/world"
-  for f in whitelist.json ops.json server.properties; do
-    # Names of settings only: a value could be a password.
-    diff <(grep -v '^rcon.password=' "$1/$f") <(grep -v '^rcon.password=' "$2/$f") >/dev/null || echo "$f differs"
-  done
+  cmp "$1/whitelist.json" "$2/whitelist.json"
+  cmp "$1/ops.json" "$2/ops.json"
+  secret=$(. "$ROOT/scripts/lib/archive.sh" && printf '%s' "$AR_SECRET_PROPERTIES" | sed 's/\./\\./g' | tr ' ' '|')
+  # Names of settings only: a value could be a password.
+  diff <(grep -vE "^($secret)=" "$1/server.properties") <(grep -vE "^($secret)=" "$2/server.properties") |
+    sed -n 's/^[<>] \([^=]*\).*/server.properties differs: \1/p' | sort -u
 }
 boot_group() {
   local id moved bad v
