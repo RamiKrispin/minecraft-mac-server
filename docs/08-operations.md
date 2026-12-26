@@ -706,7 +706,7 @@ Never bring back the old `.moved-` folder. It is out of date.
 
 ### After a completed move
 
-- **Old data folder:** the old Mac renamed it to `<folder>.moved-<time>`. It holds secrets, so do not share it. Delete it when the new Mac has run for a while and has its own verified backup.
+- **Old data folder:** the old Mac renamed it to `<folder>.moved-<time>-<destination code>`. It holds secrets, so do not share it. Delete it when the new Mac has run for a while and has its own verified backup.
 - **Move files:** they hold player names. Delete the copies in the `move` folder, Downloads, and on the drive. Keep the `pre-move` backup.
 
 ### A development world after a move
