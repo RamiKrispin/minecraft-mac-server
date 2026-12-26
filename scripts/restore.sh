@@ -6,8 +6,13 @@
 # ALLOW_VERSION_CHANGE=1 accepts a backup made with older versions than
 # config/versions.env; the next 'make up' then upgrades that world for good.
 #
+# Only while this Mac may run its world (its record says "active", ADR-014), and
+# only a backup of that world, by its world ID. A backup from before 0.1.1 has no
+# ID and needs a typed confirmation.
+#
 # Order, so that the live world is never at risk:
-#   1. Refuse while the server runs, or while any container uses the folder.
+#   1. Refuse without that record, while the server runs, or while any container
+#      uses the folder.
 #   2. Verify the backup, unpack it next to the data folder, and check every file.
 #   3. Only then rename the current data folder to
 #      <folder>.before-restore-<time>, and put the new one in its place.
@@ -55,6 +60,24 @@ rs_check_stopped() {
   [ ! -d "$SRV_DATA" ] || check_no_other_user "$SRV_CID"
 }
 
+# Is this backup one of this Mac's own world? After unpack_backup.
+rs_check_world() {
+  if [ -z "$MF_WORLD_ID" ]; then
+    warn "This backup does not say which world it holds: it was made before 0.1.1, or without a world record"
+    note "Restore it only if it is a backup of this Mac's own world. A world that moved to another Mac must not be opened here."
+    ws_typed "$WS_OWN_PHRASE" || return 1
+    pass "Confirmed by you: a backup of this Mac's own world"
+    return 0
+  fi
+  if [ "$MF_WORLD_ID" != "$SRV_WORLD_ID" ]; then
+    refuse "The backup is of another world than the one this Mac runs" \
+      "World ID in the backup: $(printf '%.40s' "$MF_WORLD_ID" | tr -cd 'a-zA-Z0-9-'). This Mac: $SRV_WORLD_ID." \
+      "Only one Mac may run a world. To bring a world here from another Mac, use 'make move-prepare'."
+    return 1
+  fi
+  pass "The backup is of this Mac's own world (same world ID)"
+}
+
 rs_swap() {
   local old=$1
   # From here to the end of the swap, Control-C waits.
@@ -87,6 +110,9 @@ rs_run() {
   resolve_config || return 1
   p=$(show_path "$SRV_DATA")
   pass "Data folder: $p"
+
+  section "World record"
+  check_may_play || return 1
 
   section "Server"
   rs_check_stopped || return 1
@@ -149,6 +175,7 @@ rs_run() {
     return 1
   fi
   unpack_backup "$RS_STAGE" || return 1
+  rs_check_world || return 1
   check_pins_match || return 1
   left=$(left_in_files "$RS_STAGE")
   if [ -n "$left" ]; then
@@ -158,6 +185,7 @@ rs_run() {
 
   section "Replace the live world"
   # Again, because unpacking can take a while.
+  record_still_allows up || return 1
   rs_check_stopped || return 1
   rs_swap "$old" || return 1
   world_state "$SRV_DATA"
@@ -172,7 +200,6 @@ rs_run() {
   if [ -n "$old" ]; then
     printf 'When you are sure the restored world is right, you can delete the previous folder yourself.\n'
   fi
-  printf 'If this backup came from another Mac, keep the server there stopped: only one server may run a world.\n'
 }
 
 rs_main() {

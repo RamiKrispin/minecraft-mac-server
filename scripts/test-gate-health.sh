@@ -152,6 +152,8 @@ else
     printf 'MC_DATA_DIR=%s\nMC_BACKUP_DIR=%s\nMC_BIND_ADDRESS=127.0.0.1\nMC_HEAP_SIZE=2G\n' \
       "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$T/settings/.env"
   )
+  # The copy's own record: your real one is neither read nor written.
+  (MC_CONFIG_DIR="$T/settings" && export MC_CONFIG_DIR && . scripts/lib/test-record.sh && test_record "$C" active) || exit 1
   MC_CONFIG_DIR="$T/settings" make --no-print-directory -s -C "$C" health >"$LOGS/real-health.log" 2>&1
   sed "s|${HOME:-/nonexistent}|~|g; s/^/      /" "$LOGS/real-health.log" | tee -a "$RESULT"
   for line in 'Server running and healthy' 'Running Java' 'Running Minecraft' 'Running Paper build' \

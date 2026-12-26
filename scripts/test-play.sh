@@ -350,7 +350,8 @@ COPY="$T/copy"
 mkdir -p "$COPY/config" "$T/settings" && cp Makefile VERSION compose.yaml compose.minecraft.yaml "$COPY/" &&
   cp config/versions.env "$COPY/config/" && cp -R scripts "$COPY/scripts" &&
   (umask 077 && printf 'MC_DATA_DIR=%s\nMC_BACKUP_DIR=%s\nMC_BIND_ADDRESS=127.0.0.1\nMC_HEAP_SIZE=2G\n' \
-    "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$T/settings/.env") ||
+    "$(absolute "$(env_value MC_DATA_DIR)")" "$(absolute "$(env_value MC_BACKUP_DIR)")" >"$T/settings/.env") &&
+  (MC_CONFIG_DIR="$T/settings" && export MC_CONFIG_DIR && . scripts/lib/test-record.sh && test_record "$COPY" active) ||
   { fail "The commands of this checkout could be prepared"; exit 1; }
 # The reply holds the account name, so it goes to the screen only.
 players() {

@@ -33,6 +33,8 @@ case "$#:${1:-}" in
   1:--no-boot) BOOT=0 ;;
   *) echo "Usage: scripts/test-backup.sh [--no-boot]" >&2; exit 2 ;;
 esac
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 REAL_PROJECT=minecraft-mac-server
 TEST_PROJECT="mcms-bk-$$"
 RESULT_REL="tmp/test-results/backup-$(date +%Y%m%d-%H%M%S).txt"
@@ -211,6 +213,7 @@ cp "$ROOT/.env.example" "$SETTINGS/.env"
 set_env MC_DATA_DIR ./runtime/data
 set_env MC_HEAP_SIZE 2G
 set_role development
+test_record "$WORK" active || exit 1
 if ! grep -qx "name: $TEST_PROJECT" "$WORK/compose.yaml"; then
   fail "The copy has its own project name" "Nothing else was run."
   exit 1
@@ -269,6 +272,8 @@ server_state=stopped
 EOT
 [ -z "$bad" ]
 check $? "The manifest has the version pins, label, and role" "Missing or different:$bad"
+[ "$(grep -c '^world_id=' "$X/manifest.txt")" = 1 ] && grep -qx "world_id=$TEST_WORLD_ID" "$X/manifest.txt"
+check $? "The manifest names the world by its ID"
 ! tar -tvf "$A" </dev/null | grep -qF "$(id -un)" && ! grep -qiF "$(scutil --get LocalHostName 2>/dev/null || hostname -s)" "$X/manifest.txt"
 check $? "Neither your account name nor this Mac's name is in the archive"
 [ "$(stat -f %Lp "$A")" = 600 ]
@@ -607,7 +612,8 @@ else
   fresh_dest
   set_env MINECRAFT_EULA TRUE
   say "      (booting a throwaway server; this takes a few minutes)"
-  OUT=$(cd "$WORK" && make data-init 2>&1 && make up 2>&1)
+  rm -f "${SETTINGS:?}/world-state"
+  OUT=$(cd "$WORK" && printf 'new world\n' | make data-init 2>&1 && make up 2>&1)
   RC=$?
   CID=$(test_container)
   if [ "$RC" -ne 0 ] || [ -z "$CID" ]; then

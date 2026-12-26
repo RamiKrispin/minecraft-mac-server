@@ -70,6 +70,8 @@ WORK="$T/checkout"
 # Your real settings file, looked up before this script switches to its own.
 # shellcheck source=lib/settings.sh
 . "$ROOT/scripts/lib/settings.sh" || exit 1
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 REAL_ENV=$SETTINGS_ENV
 # The settings folder of the copies. Exported, so nothing here reads yours.
 SETTINGS="$T/settings"
@@ -133,6 +135,7 @@ run() {
 }
 
 in_work() { make --no-print-directory -C "$WORK" "$@"; }
+first_world() { printf 'new world\n' | in_work data-init; }
 in_root() { (cd "$ROOT" && "$@"); }
 
 has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
@@ -542,6 +545,11 @@ expect_inspect_readonly() { # expect_inspect_readonly DESCRIPTION
 }
 
 check_data_rules() {
+  # The rules for the data folder come after the world record (ADR-014).
+  if ! test_record "$WORK" active; then
+    fail "the test world record could not be written"
+    return
+  fi
   data_state missing
   expect_inspect_readonly "folder missing"
   expect_data_refusal up missing "a missing folder"
@@ -556,6 +564,7 @@ check_data_rules() {
   expect_data_refusal data-init foreign "a non-empty folder without a world"
   expect_data_refusal up unreadable "an unreadable folder"
   data_state missing
+  rm -f "${SETTINGS:?}/world-state"
 }
 
 # --- Checks that boot a server ----------------------------------------------
@@ -582,7 +591,7 @@ container_log() { # container_log CONTAINER [since]
 check_data_init() {
   local id before after
   data_state missing
-  run "make data-init, folder missing (first boot, this can take several minutes)" in_work data-init
+  run "make data-init, folder missing (first boot, this can take several minutes)" first_world
   [ "$RC" -eq 0 ] && [ -f "$DATA/world/level.dat" ]
   if [ $? -ne 0 ]; then
     fail "make data-init did not create a saved world (exit $RC)"

@@ -14,7 +14,7 @@
 
 # "config" and "versions" must be phony: config/ is also a directory.
 .PHONY: help preflight profile test config versions host-power up data-init stop logs inspect restore-test restore
-.PHONY: health settings settings-migrate
+.PHONY: health settings settings-migrate world-claim move-status
 
 VERSIONS_FILE := config/versions.env
 
@@ -29,6 +29,8 @@ help:
 	@echo "  make host-power Set sleep never and restart after power failure on a host Mac (sudo)"
 	@echo "                  'make host-power DRY_RUN=1' shows the change and applies nothing"
 	@echo "  make data-init  First run only: create the data folder and a new world, then stop"
+	@echo "  make world-claim  Once, on a Mac that ran its world before 0.1.1: record that this Mac runs it"
+	@echo "  make move-status  Read-only: may this Mac run its world, and the next step of a move"
 	@echo "  make up         Start the server through the start gate, wait until it is ready"
 	@echo "  make stop       Stop the server cleanly and confirm the world save"
 	@echo "  make logs       Follow the server log"
@@ -105,6 +107,13 @@ logs:
 
 inspect:
 	@./scripts/server.sh inspect
+
+# May this Mac run its world? (scripts/world.sh, ADR-014)
+world-claim:
+	@./scripts/world.sh claim
+
+move-status:
+	@./scripts/world.sh status
 
 # Health (scripts/healthcheck.sh). Read-only, and only when you run it (ADR-011).
 health:

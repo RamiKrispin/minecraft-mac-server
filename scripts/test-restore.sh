@@ -24,7 +24,10 @@ set -u
 export LC_ALL=C
 
 ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P) || exit 1
+# shellcheck source=lib/test-record.sh
+. "$ROOT/scripts/lib/test-record.sh" || exit 1
 REAL_PROJECT=minecraft-mac-server
+WORLD_ID=$TEST_WORLD_ID        # the world of the copy's record and backups
 TEST_PROJECT="mcms-rs-$$"
 RESULT_REL="tmp/test-results/restore-$(date +%Y%m%d-%H%M%S).txt"
 RESULT="$ROOT/$RESULT_REL"
@@ -121,6 +124,13 @@ mk() {
   RC=$?
 }
 
+mk_typed() { # mk_typed WORDS TARGET [VAR=VALUE...]: ... and the operator types WORDS
+  local words=$1
+  shift
+  OUT=$(printf '%s\n' "$words" | make --no-print-directory -C "$WORK" "$@" 2>&1)
+  RC=$?
+}
+
 # Names and checksums of everything under a folder.
 tree_sum() {
   [ -e "$1" ] || { printf 'missing'; return; }
@@ -192,7 +202,7 @@ write_manifest() {
     printf 'format=1\ncreated=2026-12-20T18:00:00Z\nlabel=test\nrepository_version=%s\n' "$(cat "$ROOT/VERSION")"
     printf 'git_commit=%s\n' "$(git -C "$ROOT" rev-parse HEAD)"
     grep -E '^(MINECRAFT_IMAGE|MINECRAFT_VERSION|PAPER_BUILD|JAVA_MAJOR)=' "$ROOT/config/versions.env"
-    printf 'world=world\nrole=development\nextra_key=ignored\nfiles:\n'
+    printf 'world=world\nworld_id=%s\nrole=development\nextra_key=ignored\nfiles:\n' "$WORLD_ID"
     (cd "$T/stage" && find data -type f -print0 | sort -z | xargs -0 shasum -a 256)
   } | sed "${1:-}" >"$T/manifest.tmp"
   mv "$T/manifest.tmp" "$T/stage/manifest.txt"
@@ -261,7 +271,7 @@ mkdir -p "$WORK/config" "$WORK/scripts/lib" "$STORE" || exit 1
 cp "$ROOT/Makefile" "$ROOT/.gitignore" "$ROOT/VERSION" "$ROOT/compose.minecraft.yaml" "$WORK/" || exit 1
 cp "$ROOT/config/versions.env" "$WORK/config/" || exit 1
 cp "$ROOT/scripts/server.sh" "$ROOT/scripts/restore.sh" "$ROOT/scripts/restore-test.sh" "$WORK/scripts/" || exit 1
-cp "$ROOT/scripts/lib/restore-common.sh" "$ROOT/scripts/lib/settings.sh" "$WORK/scripts/lib/" || exit 1
+cp "$ROOT/scripts/lib/"*.sh "$WORK/scripts/lib/" || exit 1
 sed "s/^name: .*/name: $TEST_PROJECT/" "$ROOT/compose.yaml" >"$WORK/compose.yaml"
 # Stand-in preflight: the real one is tested by "make test".
 printf '#!/bin/bash\necho "stand-in preflight"\n' >"$WORK/scripts/preflight.sh"
@@ -275,6 +285,7 @@ if [ "$name" != "$TEST_PROJECT" ]; then
   finish
 fi
 
+test_record "$WORK" active "$WORLD_ID" || exit 1
 fake_data "$T/source" saved
 stage_backup "$T/source"
 write_manifest
@@ -436,7 +447,7 @@ expect "Other versions are accepted with ALLOW_VERSION_CHANGE=1" 0 'WARN  The ba
 
 clear_data
 mk restore BACKUP="$GOOD"
-expect "A new Mac without a data folder: the restore creates it" 0 'restore: done'
+expect "A missing data folder: the restore creates it" 0 'restore: done'
 [ -f "$DATA/world/level.dat" ] && [ -z "$(ls -d "$DATA".before-restore-* 2>/dev/null)" ]
 check $? "  only the restored folder exists"
 
@@ -487,9 +498,12 @@ boot_checks() {
   local backup=mcms-20261220-180000-manual.tar.gz sum want out
   set_env MINECRAFT_EULA TRUE
   clear_data
-  mk data-init
+  rm -f "${SETTINGS:?}/world-state"
+  mk_typed "new world" data-init
   expect "Make a test world (make data-init)" 0 'data-init: done'
   [ "$RC" -eq 0 ] || return
+  # The backups below are of this new world.
+  WORLD_ID=$(sed -n 's/^world_id=//p' "$SETTINGS/world-state")
   mk up
   expect "Start it (make up)" 0 '^ready:'
   [ "$RC" -eq 0 ] || return
