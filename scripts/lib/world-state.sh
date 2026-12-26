@@ -37,7 +37,9 @@
 #      attempt=    or "none"
 #      mac_id=     the Mac that wrote it
 #      step=       the last step that was started, 1 to 40 of a-z 0-9 "-", or
-#                  "none". For make move-status only; nothing is allowed by it
+#                  "none". For make move-status only; nothing is allowed by it.
+#                  In state active, "recovered-<YYYYMMDD>-restored" or
+#                  "-repaired" says that make world-recover opened play
 #      updated=    time
 #      sum=
 #

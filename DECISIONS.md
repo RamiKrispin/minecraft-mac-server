@@ -112,9 +112,10 @@
 - **A move is proven by files, not by trust.** The old Mac writes a handoff file as its last step, after it has retired its world. The new Mac cannot open the world without it. Cancelling after that needs a release file from the new Mac.
 - **Backups carry the ID of their world**, and `make restore` accepts only backups of this Mac's own world. A backup from before 0.1.1 has no ID and needs a typed confirmation.
 - **Existing setups run `make world-claim` once**, with a typed confirmation that no other Mac runs the world.
+- **One deliberate way past the block** (decided 2026-12-26): `make world-recover`, for a Mac that is lost or broken, or for a lost or damaged record. The operator types "the other Mac will never run this world again". The record keeps the date and the reason, and `make health` warns about it. It is never offered as a retry or as a way to cancel.
 
 The formats of the record, the handoff file, and the release file are fixed in the header of `scripts/lib/world-state.sh`.
 
 **Why:** At most one Mac may be able to open the world, also after a failure or a restart. Two copies that were both played on cannot be merged. The scripts cannot tell an old setup from a lost record, so "missing" has to block.
 
-**Consequence:** The first `make up` after an upgrade from 0.1.0 is refused until `make world-claim`. There is no live link between the Macs: someone who edits these files by hand, or starts a renamed data folder with their own Docker commands, can get around the block. The checksums in the files catch damage, not forgery. What to do when the other Mac is lost or broken is still an open decision in `ai/plans/v0.1.1-plan.md`.
+**Consequence:** The first `make up` after an upgrade from 0.1.0 is refused until `make world-claim`. There is no live link between the Macs: someone who edits these files by hand, or starts a renamed data folder with their own Docker commands, can get around the block. The checksums in the files catch damage, not forgery. `make world-recover` cannot reach the other Mac: a wrong confirmation can open the world twice.

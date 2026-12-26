@@ -87,6 +87,8 @@ After each case, **before** the retry:
 
 **Cancelling.** The old Mac refuses to become active without the release file, and becomes active with it. The new Mac then refuses that attempt. After a completed move, the new Mac refuses to write a release file.
 
+**Emergency recovery** (in the rehearsal). Without the exact sentence, nothing changes. With it, a Mac with no record restores a backup, and a damaged record is repaired without losing access to existing backups. It refuses on an active Mac and at the last step of a move.
+
 **Development world.** After the move, the MacBook Pro creates and runs a separate disposable world, and refuses the moved world's backup in it.
 
 ## AT-15 Approved Java login on the Mac
