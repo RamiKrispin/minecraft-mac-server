@@ -29,6 +29,7 @@ Run every command from the repository root. The last column is the release that 
 | `make op-add NAME=<name>`, `make op-remove NAME=<name>` | Grants or removes operator rights | 0.1.0 |
 | `make health` | Checks the running server, one line per check. Read-only | 0.1.0 |
 | `make world-claim` | Records that this Mac owns the world it already has. Once, after upgrading from 0.1.0 | 0.1.1 |
+| `make world-recover` | Emergency only, when the other Mac is lost or this Mac's record is damaged: lets this Mac run the world. `BACKUP=<file>` restores a backup first | 0.1.1 |
 | `make move-status` | Shows the state of the world on this Mac, the last failed step, and the next command. Read-only | 0.1.1 |
 | `make move-prepare` | New Mac: starts a move and prints a destination code | 0.1.1 |
 | `make move-out TO=<code>` | Old Mac: proves a backup, retires the world here, and writes the move files. Also takes `SIGN` and `SIGN_TEXT` | 0.1.1 |
@@ -697,6 +698,48 @@ make move-cancel
 Afterwards run `make backup-schedule-status` on the old Mac, and `make backup-schedule` if the schedule is not installed. To try again, start over with `make move-prepare` on the new Mac.
 
 After a **completed** move there is nothing to cancel, and the new Mac refuses to write a release file.
+
+### If a Mac is lost or broken
+
+The other commands need a file from the other Mac. When that Mac can no longer write one, or this Mac's record is gone, one command lets this Mac run the world anyway:
+
+| What happened | Command |
+|---|---|
+| The Mac that had the world is lost or broken, or was replaced or reinstalled | `make world-recover BACKUP=<file>` |
+| The world is still in this Mac's data folder, but its record is lost or damaged | `make world-recover` |
+
+**Do not use it to retry or cancel a move**, or when the other Mac still works. This Mac cannot ask the other one. If both run the world, you get two worlds that cannot be merged.
+
+1. Make sure that the other Mac will never start this world again.
+2. On a new or reinstalled Mac, set it up first, up to and including `make preflight` ([from a fresh clone](#from-a-fresh-clone-to-the-first-join)), but do not run `make data-init`. Copy the newest backup and its `.sha256` file into the backup folder.
+3. Stop the server if it runs, and choose the backup:
+
+   ```bash
+   make backups
+   ```
+
+4. Run the command from the table:
+
+   ```bash
+   make world-recover BACKUP=<file>
+   ```
+
+   It shows the state, the world ID, and the newest backup, then asks you to type `the other Mac will never run this world again`. Anything else changes nothing. The backup goes through the same checks as in `make restore`. Play since that backup is lost.
+5. Start the server, look at the world, and make a backup:
+
+   ```bash
+   make up
+   ```
+
+   ```bash
+   make backup
+   ```
+
+Nothing is deleted. The folder that was there is kept as `<folder>.before-restore-<time>`, and a record that cannot be used as `world-state.replaced-<time>`. If the command is interrupted, play stays blocked; run the same command again.
+
+`make health` and `make move-status` show a warning with the date until the next move.
+
+**If the other Mac turns up again,** do not start its server. Its world is an old copy now. Delete its data folder, or give that Mac [another settings folder](#a-development-world-after-a-move).
 
 ### Move back
 
