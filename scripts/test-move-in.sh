@@ -933,13 +933,15 @@ LOG="$T/log.boot0"
 : >"$LOG"
 blocker=""
 if ! runs boot; then
-  blocker="Not part of this run (--no-boot or --part)."
+  blocker="--no-boot was given."
 elif ! boot_lock; then
   blocker="Another suite kept its test server running for too long."
 else
   blocker=$(boot_blocker)
 fi
-if [ -n "$blocker" ]; then
+if [ "${1:-}" = --part ] && ! runs boot; then
+  :
+elif [ -n "$blocker" ]; then
   say "" && skip "With real servers" "$blocker"
   show "$LOG"
 else
