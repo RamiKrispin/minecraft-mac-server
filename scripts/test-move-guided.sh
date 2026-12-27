@@ -909,7 +909,7 @@ part_after() {
   [ -z "$REAL_CONFIG" ] || export MC_CONFIG_DIR="$REAL_CONFIG"
   # The container of the development world, so that this Mac is as it was.
   for f in $(containers); do docker rm "$f" >/dev/null 2>&1; done
-  [ "$(state)" = handed-off ] && [ ! -e "$DATA" ]
+  [ "$(state)" = handed-off ] && (. scripts/server.sh && ws_is_marker "$DATA") 2>/dev/null
   check $? "Development world: the moved world stays retired on this Mac"
   show ""
   show "  To use the development world later, in a Terminal window:"
