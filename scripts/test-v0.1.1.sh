@@ -29,6 +29,8 @@
 # temporary folders (scripts/test-rehearsal.sh), and copies with settings, data, and
 # Compose projects of their own.
 #
+# Keep the lid open during a run: a Mac that sleeps makes tests fail.
+#
 # Results: tmp/test-results/v0.1.1-<time>.txt, and the full log of each suite in
 # tmp/test-results/v0.1.1-<time>/ (ignored by Git). No name, account ID, network
 # address, or password is in the results file.
@@ -59,6 +61,10 @@ MAIN=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 CONTAINER=minecraft-mac-server-minecraft-1
 # shellcheck source=lib/test-boot-lock.sh
 . scripts/lib/test-boot-lock.sh || exit 2
+# shellcheck source=lib/test-awake.sh
+. scripts/lib/test-awake.sh || exit 2
+STARTED=$(date '+%Y-%m-%d %H:%M:%S')
+keep_awake
 # Settings in your shell would change what is tested, or stop make up.
 unset MC_BIND_ADDRESS MC_DATA_DIR MC_BACKUP_DIR MC_HEAP_SIZE DOCKER_VM_MEMORY \
   TAILSCALE_NAME RCON_PASSWORD MINECRAFT_EULA MINECRAFT_IMAGE MINECRAFT_VERSION \
@@ -456,6 +462,7 @@ say "=== Summary"
 say "Acceptance tests: $AT_PASS passed, $AT_FAIL failed, $AT_OPEN not tested yet"
 rc=1
 if [ "$N_FAIL" -gt 0 ] || [ "$AT_FAIL" -gt 0 ]; then
+  ! slept_since "$STARTED" || say "NOTE  The Mac slept during this run. That alone can make tests fail. Run it again with the lid open."
   say "Result: FAIL"
 elif [ "$AT_OPEN" -gt 0 ]; then
   say "Result: INCOMPLETE (nothing failed, but not every row was tested)"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Merge check for milestone/v0.1.1/review-fixes: the fixes of the final review of
-# v0.1.1, and every suite they touch, with one command. About 30 minutes.
+# v0.1.1, and every suite they touch, with one command. About 30 minutes, longer on a
+# slow internet connection: every test server downloads its files.
 #
 # Usage:  scripts/test-v0.1.1-review-fixes.sh
 #
@@ -12,6 +13,8 @@
 #
 # Not run here: a move between two real Macs (AT-14), and the parts that need the
 # port of your server (scripts/test-v0.1.1.sh --stop-server).
+#
+# Keep the lid open until it ends: a Mac that sleeps makes the server parts fail.
 #
 # Every suite prints PASS, FAIL, or SKIP. A skip that is not listed in EXPECTED
 # below counts against the result. Results: tmp/test-results/ (ignored by Git).
@@ -25,6 +28,10 @@ ROOT=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P) ||
 cd "$ROOT" || exit 1
 # shellcheck source=lib/test-boot-lock.sh
 . scripts/lib/test-boot-lock.sh || exit 1
+# shellcheck source=lib/test-awake.sh
+. scripts/lib/test-awake.sh || exit 1
+STARTED=$(date '+%Y-%m-%d %H:%M:%S')
+keep_awake
 RUN="v0.1.1-review-fixes-$(date +%Y%m%d-%H%M%S)"
 LOGS="tmp/test-results/$RUN"
 RESULT="$LOGS.txt"
@@ -51,6 +58,7 @@ say "Merge check: fixes of the final review (v0.1.1), $(date '+%Y-%m-%d %H:%M %Z
 say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD), $(git status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
 say ""
 echo "Running 27 suites, four at a time. Nothing is printed until they end, about 30 minutes ..."
+echo "Keep the lid of the Mac open until then."
 BEFORE=$(real_server)
 
 # The suites that boot a server share one lane, so there is never more than one test
@@ -122,6 +130,9 @@ else
 fi
 say ""
 say "Summary: $passed passed, $bad failed"
+if [ "$bad" -ne 0 ] && slept_since "$STARTED"; then
+  say "NOTE  The Mac slept during this run. That alone can make tests fail. Run it again with the lid open."
+fi
 if [ "$bad" -eq 0 ]; then say "Result: PASS"; else say "Result: FAIL"; fi
 echo "Saved to $RESULT, with the full output of each suite in $LOGS/"
 [ "$bad" -eq 0 ]
