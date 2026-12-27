@@ -2,6 +2,33 @@
 
 Version numbers identify releases of this repository's server setup. See `ai/IMPLEMENTATION_PLAN.md` for the roadmap.
 
+## 0.1.1 - Unreleased
+
+Move to another Mac: take the world to a second Apple Silicon Mac, with a block on play so that two Macs do not run the same world.
+
+### Changed
+
+- **Play needs a world record** (ADR-014). `make up`, `make data-init`, and `make restore` work only when the file `world-state` in your settings folder says that this Mac may run the world. Coming from 0.1.0, run `make stop`, then `make world-claim` once, then `make up`. Until then `make up` refuses to start.
+- `make data-init` asks you to type `new world` before it makes a first world.
+- Backups record which world they hold. `make restore` refuses a backup of another world, and asks you to confirm one made before 0.1.1.
+- `make health` and `make inspect` show whether this Mac may run its world.
+
+### Added
+
+- `make move-prepare`, `make move-in`, and `make move-abort` on the new Mac; `make move-out` and `make move-cancel` on the old one. The files travel over the home network, with AirDrop, or on an external drive. The world opens on the new Mac only after the backup is checked in a separate test server and the old Mac has given the world up. A move that stops goes on with the same command. `DRY_RUN=1` shows what `move-out` and `move-in` would do.
+- `make move-status`: the state of this Mac's world and the next command. Read-only.
+- `make world-claim`: records once that this Mac runs the world it already has.
+- `make world-recover`: for a Mac that is lost or broken, or a lost or damaged record. It needs a typed sentence, because a wrong answer can open the world on two Macs.
+- Docs: moving to another Mac, cancelling, moving back, a separate development world, and each message of the block.
+- Tests: `scripts/test-play-block.sh`, `scripts/test-move-out.sh`, `scripts/test-move-in.sh`, `scripts/test-recover.sh`, `scripts/test-rehearsal.sh` (a move between two pretend Macs), `scripts/test-move-guided.sh` (the real move, step by step), and the release gate `scripts/test-v0.1.1.sh`.
+
+### Known limits
+
+- The Macs have no live link. Editing the record or the move files by hand gets around the block.
+- Releases before 0.1.1 do not know the record. After a move, do not use an older checkout on the old Mac.
+- The scripts never turn Remote Login on or off. Turn it off yourself after a network move.
+- Only the Mac that runs the server can join. Home network play comes in 0.2.0, remote play in 0.3.0.
+
 ## 0.1.0 - 2026-12-24
 
 Play on the Mac: join from Minecraft: Java Edition on the Mac that runs the server, with an allowlist, operator commands, and a health check. Your settings now live outside the repository.
