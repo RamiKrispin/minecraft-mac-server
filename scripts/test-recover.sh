@@ -95,10 +95,12 @@ finish() {
   exit $?
 }
 
-# Checksums and names of everything below a folder.
+# Checksums and names of everything below a folder, or of a file. The lock file
+# stays after a command and holds its number, so it is left out.
 tree_sum() {
   [ -e "$1" ] || { printf missing; return; }
-  (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40
+  if [ -f "$1" ]; then shasum <"$1" | cut -c1-40; return; fi
+  (cd "$1" && find . ! -name .world-lock -print | sort && find . -type f ! -name .world-lock -exec shasum {} + | sort) | shasum | cut -c1-40
 }
 real_settings_sum() { [ ! -d "$REAL_SETTINGS" ] || (cd "$REAL_SETTINGS" && find . ! -path './.backup-lock*' -type f -exec shasum {} + 2>/dev/null | sort | shasum); }
 
@@ -245,7 +247,7 @@ new_mac_group() {
   check $? "make health warns about it, with the date" "$(printf '%s\n' "$OUT" | head -5 | tr '\n' ' ')"
   mk move-status
   expect "make move-status warns too" ok "WARN  Play was opened by 'make world-recover'"
-  [ ! -e "$MC_CONFIG_DIR/.move-lock" ] && [ -z "$(ls -d "$DATA".* 2>/dev/null)" ]
+  lock_free && [ -z "$(ls -d "$DATA".* 2>/dev/null)" ]
   check $? "No lock and no unfinished folder is left"
   snap
   mk_typed "$PHRASE" world-recover BACKUP="$B1"
@@ -290,6 +292,7 @@ put_record() { # put_record KIND
     link) test_record "$WORK" active "$W1" && mv "$REC" "$MC_CONFIG_DIR/elsewhere" && ln -s "$MC_CONFIG_DIR/elsewhere" "$REC" ;;
     folder) mkdir "$REC" ;;
     foreign) PATH="$T/othermac:$PATH" test_record "$WORK" active "$W1" ;;
+    copied) test_record "$WORK" active "$W1" && edit 's/^folder_id=.*/folder_id=0123456789abcdef/' ;;
     foreign-off) PATH="$T/othermac:$PATH" test_record "$WORK" handed-off "$W1" "$ATT" ;;
     unknown) test_record "$WORK" active "$W1" && edit 's/^format=.*/format=mcms-world-state-2/' ;;
     no-mac-id) test_record "$WORK" active "$W1" ;;
@@ -480,18 +483,17 @@ checks_group() {
 
   new_setup chk-lock
   make_backup_file "$B1" "world_id=$W1"
-  sleep 30 &
-  pid=$!
-  mkdir "$MC_CONFIG_DIR/.move-lock" && echo "$pid" >"$MC_CONFIG_DIR/.move-lock/pid"
+  lock_hold
   snap
   mk_typed "$PHRASE" world-recover BACKUP="$B1"
-  expect "Another move command is running" refused 'Another move command is running'
+  expect "While a move command runs it refuses" refused 'Another command is working with the world'
   same
-  kill "$pid" && wait "$pid" 2>/dev/null
+  lock_drop
+  printf '1\n' >"$MC_CONFIG_DIR/.world-lock"
   mk world-recover BACKUP="$B1"
-  expect "A lock that was left behind is taken over" refused 'Not confirmed'
-  [ ! -e "$MC_CONFIG_DIR/.move-lock" ]
-  check $? "  and gone afterwards"
+  expect "When that command was killed, nothing is left to take over" refused 'Not confirmed'
+  lock_free
+  check $? "  and the lock is free afterwards"
 
   new_setup chk-strict
   make_backup_file "$B1" "world_id=$W1" x "$ME"
@@ -567,6 +569,45 @@ stops_group() {
   expect "The record changes while the backup is unpacked" refused 'record changed while'
   [ "$(tree_sum "$DATA")" = "$n" ] && [ "$(record_of state)" = placing ] && [ -z "$(ls -d "$DATA".* 2>/dev/null)" ]
   check $? "  the world and the new record stay"
+}
+
+# A move left its marker in the place of the data folder.
+marker_group() {
+  local k
+  say "" && say "The other Mac is lost, and a move left its marker in the place of the data folder"
+  for k in handed-off active; do
+    new_setup "marker-$k" no-world
+    make_backup_file "$B1" "world_id=$W1" restored "$ME"
+    put_record "$k"
+    (. "$WORK/scripts/server.sh" && ws_write_marker "$DATA" "$ATT" "$W1")
+    snap
+    mk restore BACKUP="$B1"
+    expect "Record $k: make restore refuses" refused 'may not run the world now|moved to another Mac'
+    mk world-recover BACKUP="$B1"
+    expect "  make world-recover asks, and says what may be lost" refused 'What was played there since is lost'
+    same
+    inject 'rs_swap() { trap "" INT; mv "$SRV_DATA" "$1"; kill -9 $$; }'
+    [ "$RC" -ne 0 ] && [ ! -d "$DATA" ] && [ "$(record_of state)" = "$k" ]
+    check $? "  killed while the marker is replaced: no world is there"
+    mk up
+    expect "  and play is blocked" refused 'FAIL'
+    # As it was before that stop.
+    mv "$DATA".before-restore-* "$DATA"
+    sleep 1
+    mk_typed "$PHRASE" world-recover BACKUP="$B1"
+    expect "  with the sentence the backup is restored" ok 'world-recover: done'
+    recovered "$W1" restored
+    level restored
+    [ -z "$(find "${DATA%/*}" -maxdepth 1 -name 'data.before-restore-*')" ]
+    check $? "  the marker is gone, and no other folder was made"
+  done
+  new_setup marker-no-backup no-world
+  put_record handed-off
+  (. "$WORK/scripts/server.sh" && ws_write_marker "$DATA" "$ATT" "$W1")
+  snap
+  mk_typed "$PHRASE" world-recover
+  expect "Without BACKUP= there is no world to go on with" refused 'its world moved to another Mac'
+  same
 }
 
 server_group() {
@@ -677,7 +718,8 @@ group new new_mac_group
 group repair repair_group
 group checks checks_group
 group stops stops_group
-gather new repair checks stops
+group marker marker_group
+gather new repair checks stops marker
 
 printf '\nRecords that block for good without this command\n' | tee -a "$RESULT"
 names="" n=0
@@ -703,6 +745,7 @@ allowed|unreadable|An unreadable record|
 allowed|link|A link in its place|
 allowed|folder|A folder in its place|
 allowed|foreign|The record of the Mac that this one replaces|
+allowed|copied|The record of a settings folder that was moved or renamed|
 allowed|foreign-off|The record of another Mac that gave its world away|
 refused|active|State active|nothing to recover
 refused|placing|State placing|make move-in

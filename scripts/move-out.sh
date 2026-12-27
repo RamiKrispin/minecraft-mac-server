@@ -14,8 +14,11 @@
 # "active" and nothing is changed except that the server is stopped. Then:
 #   1. record "retired"          from here on this Mac cannot start the world
 #   2. remove the container      Docker Desktop has nothing left to start
-#   3. rename the data folder    to <folder>.moved-<time>-<code>; older releases,
-#                                which do not know the record, refuse too
+#   3. rename the data folder    to <folder>.moved-<time>-<code>, and leave a
+#                                marker file in its place: releases before 0.1.1
+#                                do not know the record, and would restore an old
+#                                backup into a folder that is missing. Then the
+#                                world is compared with the backup once more
 #   4. remove the backup schedule, if it is the one of this settings folder
 #   5. record "handed-off", then write the handoff file
 # A stop before 1 leaves this Mac active. A stop after 1 leaves it blocked, and
@@ -27,7 +30,10 @@
 # world changed after its backup (somebody started a server on it), it refuses.
 #
 # Nothing is deleted except the stopped container, the LaunchAgent, and this
-# command's own unfinished copies. The world is renamed, never removed.
+# command's own unfinished copies and marker. The world is renamed, never removed.
+#
+# The lock (ws_lock) is held to the end, so that no server starts and nothing is
+# restored in the meantime.
 #
 # Exit code: 0 done, 1 refused or failed, 2 usage error.
 # Must run on the stock macOS /bin/bash 3.2.
@@ -43,8 +49,6 @@ MO_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 . "$MO_DIR/lib/move-transfer.sh" || exit 1
 
 MO_LABEL=pre-move
-MO_LOCK="$SETTINGS_DIR/.move-lock"     # shared with the new Mac's commands
-MO_LOCKED=0
 MO_TMP=""
 MO_ATTEMPT=""
 MO_WORLD=""             # the world ID
@@ -56,34 +60,7 @@ MO_STARTED=""           # when the stopped container last started
 mo_cleanup() {
   trap '' INT TERM HUP
   [ -z "$MO_TMP" ] || rm -rf "${MO_TMP:?}"
-  if [ "$MO_LOCKED" -eq 1 ]; then
-    rm -f "${WS_MOVE_DIR:?}"/.mcms-copy.??????
-    rm -f "${MO_LOCK:?}/pid"
-    rmdir "$MO_LOCK" 2>/dev/null
-  fi
-}
-
-# One move command at a time in this settings folder.
-mo_lock() {
-  local pid
-  if ! mkdir "$MO_LOCK" 2>/dev/null; then
-    [ -d "$MO_LOCK" ] || refuse "The settings folder cannot be written: $(settings_show)" || return 1
-    pid=$(cat "$MO_LOCK/pid" 2>/dev/null)
-    if [ -z "$pid" ]; then
-      sleep 2
-      pid=$(cat "$MO_LOCK/pid" 2>/dev/null)
-    fi
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      refuse "Another move command is running (process $pid)" "Wait for it to finish, then try again."
-      return 1
-    fi
-    note "A move command that did not finish left its lock behind; taking it over."
-    rm -f "${MO_LOCK:?}/pid"
-    rmdir "$MO_LOCK" 2>/dev/null
-    mkdir "$MO_LOCK" 2>/dev/null || refuse "Another move command is running" "Wait for it to finish, then try again." || return 1
-  fi
-  MO_LOCKED=1
-  printf '%s\n' "$$" >"$MO_LOCK/pid"
+  [ "$WS_LOCKED" -ne 1 ] || rm -f "${WS_MOVE_DIR:?}"/.mcms-copy.??????
 }
 
 mo_start() {
@@ -113,12 +90,21 @@ mo_moved_folders() {
 }
 
 # Sets MO_FOLDER to the folder that holds this world: the data folder, or the
-# one this attempt renamed. Refuses when there are both, or neither.
+# one this attempt renamed (then only this attempt's marker may be at the old
+# place). Refuses when there are both, or neither.
 mo_find_folder() {
   local moved n
   moved=$(mo_moved_folders)
   n=$(printf '%s\n' "$moved" | sed '/^$/d' | wc -l | tr -d ' ')
   world_state "$SRV_DATA"
+  if [ "$n" -eq 1 ] && [ "$SRV_STATE" = moved ] && ws_is_marker "$SRV_DATA" "$MO_ATTEMPT"; then
+    SRV_STATE=missing
+  fi
+  if [ "$n" -eq 1 ] && { [ "$SRV_STATE" = moved ] || [ "$SRV_STATE" = not-folder ]; }; then
+    refuse "A file that is not from this move, or is damaged, is in the place of the data folder: $(show_path "$SRV_DATA")" \
+      "Nothing was changed. Move that file aside, then run the command again. The world is safe in $(show_path "$moved")."
+    return 1
+  fi
   if [ "$n" -gt 1 ] || { [ "$n" -eq 1 ] && [ "$SRV_STATE" != missing ]; }; then
     refuse "The world of this move is there more than once, so it is not certain which one is right" \
       "$(show_path "$SRV_DATA")" "$(show_path "$SRV_DATA").moved-...-$MO_ATTEMPT" \
@@ -209,7 +195,7 @@ mo_find_archive() {
 mo_prove() {
   local sum
   MO_SHA=$(ar_sha "$MO_ARCHIVE")
-  if ! env -u ALLOW_VERSION_CHANGE BACKUP="$MO_ARCHIVE" SIGN="$SIGN" SIGN_TEXT="$SIGN_TEXT" "$MO_DIR/restore-test.sh"; then
+  if ! env -u ALLOW_VERSION_CHANGE BACKUP="$MO_ARCHIVE" SIGN="$SIGN" SIGN_TEXT="$SIGN_TEXT" "$MO_DIR/restore-test.sh" 9>&-; then
     printf '\n'
     refuse "The backup was not proven, so the world is not given up"
     return 1
@@ -308,11 +294,35 @@ mo_rename() {
     fi
     MO_FOLDER=$to
   fi
-  if [ -e "$SRV_DATA" ] || [ -L "$SRV_DATA" ] || [ ! -s "$MO_FOLDER/$SRV_WORLD/level.dat" ]; then
-    refuse "The data folder was not shut away as expected"
+  if ! mo_mark || [ ! -s "$MO_FOLDER/$SRV_WORLD/level.dat" ]; then
+    refuse "The data folder was not shut away as expected: $(show_path "$SRV_DATA")" "${WS_ERROR:-Something is in its place.}"
     return 1
   fi
   pass "The world is shut away: $(show_path "$MO_FOLDER")"
+  pass "A marker file is in its place, so that no older release opens an old copy there"
+}
+
+# The marker of this attempt in the place of the data folder. Never replaces
+# anything.
+mo_mark() {
+  WS_ERROR=""
+  if [ ! -e "$SRV_DATA" ] && [ ! -L "$SRV_DATA" ]; then
+    ws_write_marker "$SRV_DATA" "$MO_ATTEMPT" "$MO_WORLD" || return 1
+  fi
+  ws_is_marker "$SRV_DATA" "$MO_ATTEMPT"
+}
+
+# Up to the rename, a release that does not know the lock could have started a
+# server on the world. From here on nothing can, so this comparison counts.
+mo_unchanged() {
+  check_no_other_user "" || return 1
+  mo_folder_sums "$MO_FOLDER" >"$MO_TMP/world" || refuse "The world could not be read" || return 1
+  if ! mo_holds_world "$MO_ARCHIVE"; then
+    refuse "The world changed after its backup, so nothing was handed over" \
+      "Did somebody start a server on it? To start over with a fresh backup: 'make move-cancel', then this command again."
+    return 1
+  fi
+  pass "The world that was shut away is exactly the one in the backup"
 }
 
 # Only the schedule that uses this settings folder. A schedule of a separate world
@@ -353,6 +363,9 @@ mo_hand_off() {
     return 1
   fi
   pass "Recorded: handed off"
+  # The backup and the rename are on the disk before a file says that this Mac has
+  # given up the world.
+  sync
   # Only a file that is not a good handoff of this move can be here.
   [ ! -e "$file" ] || rm -f "${file:?}" || return 1
   if ! ws_write_handoff "$file" <<EOT; then
@@ -407,7 +420,7 @@ mo_out() {
 
   section "World record"
   mo_start
-  [ "$dry" -eq 1 ] || mo_lock || return 1
+  [ "$dry" -eq 1 ] || ws_lock || return 1
   ws_load
   case "$WS_STATUS:$WS_STATE" in
     ok:active)
@@ -484,7 +497,7 @@ mo_out() {
   fi
   # A retry that was already handed off has these steps behind it; they find
   # nothing to do, or repair what was undone by hand.
-  if ! { mo_remove_container && mo_rename && mo_remove_schedule && mo_hand_off; }; then
+  if ! { mo_remove_container && mo_rename && mo_unchanged && mo_remove_schedule && mo_hand_off; }; then
     mo_retry_note
     return 1
   fi
@@ -501,6 +514,7 @@ mo_dry_run() {
   printf '  - load that backup in the separate test server, and look for the sign at %s\n' "$SIGN"
   printf '  - record that this Mac has given up the world, and remove the server container\n'
   [ "$MO_FOLDER" != "$SRV_DATA" ] || printf '  - rename the data folder to %s.moved-<time>-%s\n' "$(show_path "$SRV_DATA")" "$MO_ATTEMPT"
+  printf '  - leave a small marker file in its place, so that no older release opens an old copy there\n'
   printf '  - remove the backup schedule, if this settings folder has one\n'
   printf '  - write the handoff file and show the three files in %s\n' "$(show_path "$WS_MOVE_DIR")"
 }
@@ -569,6 +583,7 @@ mo_done_before() {
     MO_ARCHIVE=${f%.handoff}
     sum=$(ws_doc_get backup_sha256)
     [ -f "$MO_ARCHIVE" ] && [ "$(ar_sha "$MO_ARCHIVE")" = "$sum" ] && ar_check_sum "$MO_ARCHIVE" || continue
+    mo_mark || return 1
     pass "Done before: the backup, its checksum, and the handoff file are complete"
     return 0
   done
@@ -611,7 +626,7 @@ mo_cancel() {
 
   section "World record"
   mo_start
-  mo_lock || return 1
+  ws_lock || return 1
   ws_load
   case "$WS_STATUS:$WS_STATE" in
     ok:active)
@@ -671,6 +686,7 @@ mo_cancel() {
     fi
   done
   if [ "$MO_FOLDER" != "$SRV_DATA" ]; then
+    ws_remove_marker "$SRV_DATA"
     if [ -e "$SRV_DATA" ] || [ -L "$SRV_DATA" ] ||
       ! /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$MO_FOLDER" "$SRV_DATA"; then
       refuse "The world could not be put back at $(show_path "$SRV_DATA")" "It is still at $(show_path "$MO_FOLDER"). Run the command again."

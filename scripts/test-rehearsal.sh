@@ -68,6 +68,8 @@ REAL_ENV=$SETTINGS_ENV
 REAL_AGENT="$HOME/Library/LaunchAgents/local.minecraft-mac-server.backup.plist"
 # shellcheck source=lib/test-record.sh
 . "$ROOT/scripts/lib/test-record.sh" || exit 1
+# shellcheck source=lib/test-old-releases.sh
+. "$ROOT/scripts/lib/test-old-releases.sh" || exit 1
 # shellcheck source=lib/test-boot-lock.sh
 . "$ROOT/scripts/lib/test-boot-lock.sh" || exit 1
 T=$(mktemp -d "$ROOT/tmp/rehearsal.XXXXXX") || exit 1
@@ -121,10 +123,12 @@ finish() {
   exit $?
 }
 
-# Checksums and names of everything below a folder.
+# Checksums and names of everything below a folder, or of a file. The lock file
+# stays after a command and holds its number, so it is left out.
 tree_sum() {
   [ -e "$1" ] || { printf missing; return; }
-  (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40
+  if [ -f "$1" ]; then shasum <"$1" | cut -c1-40; return; fi
+  (cd "$1" && find . ! -name .world-lock -print | sort && find . -type f ! -name .world-lock -exec shasum {} + | sort) | shasum | cut -c1-40
 }
 real_settings_sum() { [ ! -d "$REAL_SETTINGS" ] || (cd "$REAL_SETTINGS" && find . ! -path './.backup-lock*' -type f -exec shasum {} + 2>/dev/null | sort | shasum); }
 real_agent_sum() { [ ! -f "$REAL_AGENT" ] || shasum <"$REAL_AGENT"; }
@@ -381,7 +385,8 @@ complete() {
   f=$(ls -d "$PAIR/$from"/data.moved-*-"$CODE" 2>/dev/null)
   [ -n "$f" ] && [ "$(tree_sum "$f")" = "$WORLD_SUM" ] || printf 'the shut-away world of the %s Mac changed; ' "$from"
   [ -z "$(ls -d "$PAIR/$to"/data.incoming-* 2>/dev/null)" ] || printf 'a waiting copy is left; '
-  [ ! -e "$PAIR/$to/settings/.move-lock" ] && [ ! -e "$PAIR/$from/settings/.move-lock" ] || printf 'a lock is left; '
+  lock_free "$PAIR/$to/settings" && lock_free "$PAIR/$from/settings" || printf 'a lock is still held; '
+  is_marker "$PAIR/$from/repo" "$PAIR/$from/data" "$CODE" || printf 'no marker of this move in the place of the data folder of the %s Mac; ' "$from"
   [ ! -e "$PAIR/$from/agents/$BACKUP_SCHEDULE_LABEL.plist" ] || printf 'the %s Mac still has its schedule; ' "$from"
   refuses "$from"
 }
@@ -397,7 +402,7 @@ nobody() { # nobody WHAT: both Macs are blocked, and the world is safe
 # --- 4.1 There and back ------------------------------------------------------------------
 
 there_and_back() {
-  local first bad
+  local first bad tag
   pair moves
   say "4.1 There and back, three moves in a row"
   prepare new
@@ -457,16 +462,17 @@ there_and_back() {
   is_complete old new "  complete, with the files of two earlier moves on both Macs"
   [ "$CODE" != "$first" ] || fail "  a new code"
 
-  if git -C "$ROOT" rev-parse -q --verify v0.1.0 >/dev/null; then
+  if old_releases_here "$ROOT"; then
     on old
-    mkdir "$HERE/v010" && git -C "$(git -C "$ROOT" rev-parse --show-toplevel)" archive v0.1.0 | tar -x -C "$HERE/v010"
-    sed -i '' "s/^name: .*/name: $PROJECT/" "$HERE/v010/compose.yaml"
-    sed -i '' "s/published: \"25565\"/published: \"$PORT\"/" "$HERE/v010/compose.minecraft.yaml"
-    WORK="$HERE/v010"
-    mk up
-    expect "Old Mac: a checkout of v0.1.0, which has no record, refuses too" refused 'data folder does not exist'
+    first=$(archive_of old)
+    for tag in $OLD_RELEASES; do
+      bad=$(old_checkout "$ROOT" "$tag" "$PAIR/releases/$tag" "$PROJECT" "$PORT" && old_opens "$PAIR/releases/$tag" "$PROJECT" "$DATA" "$first" && echo ended)
+      [ "$bad" = ended ]
+      check $? "Old Mac: with the scripts of $tag, which know no record, nothing opens an old copy" "$bad"
+    done
+    is_complete old new "  the move is as it was"
   else
-    skip "Old Mac: a checkout of v0.1.0 refuses" "The tag v0.1.0 is not in this clone."
+    skip "Old Mac: the scripts of older releases open nothing" "Not all of these tags are in this clone: $OLD_RELEASES"
   fi
 
   # The moved world stays closed in a development folder of the old Mac.
@@ -784,7 +790,7 @@ wait_then_kill() {
   on new
   make --no-print-directory -C "$WORK" move-in BACKUP="$a" </dev/null >"$HERE/killed.log" 2>&1 &
   while [ "$n" -lt 600 ] && [ ! -e "$1" ]; do sleep 0.1; n=$((n + 1)); done
-  p=$(cat "$MC_CONFIG_DIR/.move-lock/pid" 2>/dev/null)
+  p=$(cat "$MC_CONFIG_DIR/.world-lock" 2>/dev/null)
   # shellcheck disable=SC2046
   [ -z "$p" ] || kill -9 "$p" $(pgrep -P "$p") 2>/dev/null
   wait $! 2>/dev/null
@@ -912,9 +918,9 @@ case_4() {
   kill_at in:mi_gate_complete in_from_folder
   [ "$RC" -ne 0 ] && [ -d "$PAIR/new/data.incoming-$CODE" ] && [ "$(rec new step)" = complete ]
   check $? "Stopped when every check has passed and nothing is recorded yet"
-  # A restart ends every process and leaves the lock of a process that is gone.
-  [ -e "$PAIR/new/settings/.move-lock" ]
-  check $? "  as after a restart, only files are left"
+  # A restart ends every process, and with it the lock.
+  lock_free "$PAIR/new/settings"
+  check $? "  as after a restart, only files are left, and no lock"
   before_retry "" killed
   on new
   mk move-in
@@ -1100,7 +1106,7 @@ boot_group() {
   make --no-print-directory -C "$WORK" move-in BACKUP="$(archive_of old)" </dev/null >"$HERE/killed.log" 2>&1 &
   bad=0
   while [ "$bad" -lt 180 ] && ! grep -q 'Waiting until the world is loaded' "$HERE/killed.log"; do sleep 1; bad=$((bad + 1)); done
-  bad=$(cat "$MC_CONFIG_DIR/.move-lock/pid" 2>/dev/null)
+  bad=$(cat "$MC_CONFIG_DIR/.world-lock" 2>/dev/null)
   # shellcheck disable=SC2046
   [ -n "$bad" ] && kill -9 $(pgrep -P "$bad") "$bad" 2>/dev/null
   wait $! 2>/dev/null

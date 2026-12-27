@@ -33,6 +33,7 @@ RS_SCRIPTS=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pw
 
 RS_STAGE=""    # the folder this run unpacks into, removed on any failure
 RS_COMMAND="make restore"
+RS_OVER_MARKER=0  # 1: the restored world may take the place of a move's marker
 RS_OLD=""      # where rs_run kept the previous data folder
 
 rs_cleanup() {
@@ -110,12 +111,15 @@ rs_swap() {
 }
 
 rs_run() {
-  local p now old="" left parent
+  local p now old="" left parent marker=0
   section "Configuration"
   check_overrides || return 1
   resolve_config || return 1
   p=$(show_path "$SRV_DATA")
   pass "Data folder: $p"
+
+  # Until the end: no server starts, and no move begins, while folders change.
+  ws_lock || return 1
 
   section "World record"
   rs_may_start || return 1
@@ -127,6 +131,14 @@ rs_run() {
   world_state "$SRV_DATA"
   case "$SRV_STATE" in
     missing) info "No data folder yet at $p; the restore creates it" ;;
+    moved)
+      if [ "$RS_OVER_MARKER" -ne 1 ]; then
+        refuse_state_for_up
+        return 1
+      fi
+      marker=1
+      info "The world that was here moved to another Mac; the restored one takes the place of the file it left"
+      ;;
     broken-link | not-folder | unreadable)
       refuse_state_for_up
       return 1
@@ -158,7 +170,7 @@ rs_run() {
       refuse "$(show_path "$old") already exists" "Wait a second, then try again."
       return 1
     fi
-    pass "The current folder will be kept as $(show_path "$old")"
+    [ "$marker" -eq 1 ] || pass "The current folder will be kept as $(show_path "$old")"
   fi
 
   section "Backup"
@@ -200,6 +212,7 @@ rs_run() {
     return 1
   fi
   pass "Restored ${RST_ARCHIVE##*/} to $p"
+  [ "$marker" -eq 0 ] || ! ws_remove_marker "$old" || old=""
   [ -z "$old" ] || pass "The previous folder is kept: $(show_path "$old")"
   RS_OLD=$old
 }

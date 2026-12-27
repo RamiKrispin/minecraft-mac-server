@@ -91,10 +91,12 @@ finish() {
   exit $?
 }
 
-# Checksums and names of everything below a folder.
+# Checksums and names of everything below a folder, or of a file. The lock file
+# stays after a command and holds its number, so it is left out.
 tree_sum() {
   [ -e "$1" ] || { printf missing; return; }
-  (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40
+  if [ -f "$1" ]; then shasum <"$1" | cut -c1-40; return; fi
+  (cd "$1" && find . ! -name .world-lock -print | sort && find . -type f ! -name .world-lock -exec shasum {} + | sort) | shasum | cut -c1-40
 }
 real_settings_sum() { [ ! -d "$REAL_SETTINGS" ] || (cd "$REAL_SETTINGS" && find . ! -path './.backup-lock*' -type f -exec shasum {} + 2>/dev/null | sort | shasum); }
 
@@ -202,7 +204,7 @@ unit() {
     IFS=: read -r st w a <<<"$s"
     rm -f "$WS_FILE"
     ! ws_create "$st" "$w" "$a" && [ ! -e "$WS_FILE" ] || bad="$bad $s(written)"
-    printf 'format=mcms-world-state-1\nstate=%s\nworld_id=%s\nattempt=%s\nmac_id=%s\nstep=none\nupdated=2026-01-01T00:00:00Z\n' "$st" "$w" "$a" "$(ar_mac_id)" | seal >"$WS_FILE"
+    printf 'format=mcms-world-state-1\nstate=%s\nworld_id=%s\nattempt=%s\nmac_id=%s\nfolder_id=%s\nstep=none\nupdated=2026-01-01T00:00:00Z\n' "$st" "$w" "$a" "$(ar_mac_id)" "$(ws_folder_id)" | seal >"$WS_FILE"
     [ "$(load)" != ok ] || bad="$bad $s(read)"
   done
   [ -z "$bad" ]
@@ -279,6 +281,63 @@ unit() {
   release none | ws_write_release "$T/a.release" && ws_read_release "$T/a.release" && release $W2 | ws_write_release "$T/b.release" &&
     ! release x | ws_write_release "$T/c.release" && ! ws_read_handoff "$T/a.release"
   check $? "A release file is written and read back, with and without a world ID" "$WS_ERROR"
+
+  f="$T/marker"
+  ws_write_marker "$f" "$ATT" $W2 && ws_is_marker "$f" && ws_is_marker "$f" "$ATT" && ! ws_is_marker "$f" "$(ws_new_attempt)" && ! ws_read_release "$f"
+  check $? "The marker of a move is written and recognised, for its own move only" "$WS_ERROR"
+  n=$(shasum <"$f")
+  ! ws_write_marker "$f" "$ATT" $W2 && [ "$(shasum <"$f")" = "$n" ]
+  check $? "An existing marker is never replaced"
+  bad=""
+  head -c 200 "$f" >"$T/m-cut"
+  sed 's/^world_id=./world_id=e/' "$f" >"$T/m-changed"
+  { cat "$f" && printf 'more\n'; } >"$T/m-longer"
+  printf 'format=mcms-moved-1\n' >"$T/m-first-line"
+  : >"$T/m-empty"
+  ln -s "$f" "$T/m-link"
+  mkdir "$T/m-folder"
+  for n in cut changed longer first-line empty link folder; do
+    ! ws_is_marker "$T/m-$n" && ! ws_remove_marker "$T/m-$n" && { [ -e "$T/m-$n" ] || [ -L "$T/m-$n" ]; } || bad="$bad $n"
+  done
+  [ -z "$bad" ]
+  check $? "Anything else is not taken for a marker, and never removed" "$bad"
+  ws_remove_marker "$f" && [ ! -e "$f" ]
+  check $? "A marker is removed when its place is needed"
+
+  ws_lock && ! lock_free "$SETTINGS_DIR" && ws_lock && ws_unlock && lock_free "$SETTINGS_DIR"
+  check $? "The lock holds until it is let go"
+  (ws_lock && exec sleep 30) >/dev/null 2>&1 &
+  id=$!
+  n=0
+  while lock_free "$SETTINGS_DIR" && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  ! (refuse() { return 1; }; ws_lock) >/dev/null 2>&1
+  check $? "A second command does not get it"
+  kill -9 "$id" 2>/dev/null
+  wait "$id" 2>/dev/null
+  (refuse() { return 1; }; ws_lock) >/dev/null 2>&1
+  check $? "  and gets it as soon as the first one was killed"
+  : >"$T/turns"
+  for i in 1 2 3 4 5 6; do
+    (ws_lock && echo in >>"$T/turns" && sleep 0.2 && echo out >>"$T/turns") >/dev/null 2>&1 &
+    eval "p$i=$!"
+  done
+  for i in 1 2 3 4 5 6; do eval "wait \$p$i"; done
+  [ "$(tr '\n' ' ' <"$T/turns" | sed 's/in out //g')" = "" ] && [ "$(grep -c in "$T/turns")" = 6 ]
+  check $? "Six commands at the same moment take turns" "$(tr '\n' ' ' <"$T/turns")"
+
+  # A backup drive without hard links, as most USB drives and many NAS folders.
+  if hdiutil create -quiet -size 8m -fs ExFAT -volname mcmsx "$T/x.dmg" && mkdir "$T/x" && hdiutil attach -quiet -nobrowse -mountpoint "$T/x" "$T/x.dmg"; then
+    release none | ws_write_release "$T/x/a.release" && ws_read_release "$T/x/a.release"
+    check $? "On an ExFAT drive a release file is written too" "$WS_ERROR"
+    n=$(shasum <"$T/x/a.release")
+    ! release $W2 | ws_write_release "$T/x/a.release" && [ "$(shasum <"$T/x/a.release")" = "$n" ] && [ "$(ls -A "$T/x" | grep -c '^\.a\.release')" = 0 ]
+    check $? "  and never replaced, and no unfinished file is left"
+    ws_write_marker "$T/x/data" "$ATT" $W2 && ws_is_marker "$T/x/data"
+    check $? "  and so is the marker of a move" "$WS_ERROR"
+    hdiutil detach -quiet -force "$T/x"
+  else
+    skip "A release file on an ExFAT drive" "A small test disk could not be made."
+  fi
 }
 
 # Every cut and every changed byte, in its own process: 700 reads.
@@ -337,6 +396,7 @@ blocked() { # blocked KIND DESCRIPTION PATTERN
     extra-key) { sed '/^sum=/d' "$REC" && printf 'force=yes\n'; } | seal >"$REC.n" && mv "$REC.n" "$REC" ;;
     twice) edit '/^state=/p' ;;
     foreign) PATH="$T/othermac:$PATH" test_record "$WORK" active ;;
+    copied) edit 's/^folder_id=.*/folder_id=0123456789abcdef/' ;;
     no-mac-id) path="$T/nomac:$PATH" ;;
     creating) test_record "$WORK" creating ;;
     setup-incomplete) test_record "$WORK" setup-incomplete none "$ATT" ;;
@@ -444,6 +504,26 @@ claim_group() {
   [ "$RC" -eq 0 ] && tar -xOzf "$(ls -t "$STORE"/mcms-*.tar.gz | head -1)" manifest.txt | grep -qx "world_id=$(record_of world_id)"
   check $? "The next backup names this world" "$(why)"
 
+  new_setup claim-away
+  mv "$STORE" "$STORE.x"
+  mk_typed "no other Mac runs this world" world-claim
+  [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q 'backup folder cannot be read' && [ ! -e "$REC" ]
+  check $? "With the backup drive away, world-claim refuses: it cannot see what is there" "$(why)"
+  mv "$STORE.x" "$STORE"
+
+  new_setup trace-marker no-world
+  (. "$WORK/scripts/server.sh" && ws_write_marker "$DATA" "$ATT" "$W2")
+  n=$(tree_sum "$DATA")
+  mk_typed "no other Mac runs this world" world-claim
+  [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q 'files of a move' && [ ! -e "$REC" ]
+  RC1=$?
+  mk_typed "new world" data-init
+  [ "$RC1" -eq 0 ] && [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q 'files of a move' && [ ! -e "$REC" ] && [ "$(tree_sum "$DATA")" = "$n" ]
+  check $? "No record, but the marker of a move in the place of the data folder: both refuse" "$(why)"
+  test_record "$WORK" active
+  mk up
+  expect "The marker stops make up with an active record too" refused 'world that was here moved to another Mac'
+
   for t in moved incoming move-folder handoff release; do
     new_setup "trace-$t"
     case "$t" in
@@ -536,6 +616,20 @@ start_group() {
   RC=$?
   expect "  ... also when it names another world by then" refused 'record changed while'
   none
+  # Docker does not answer the question which containers run.
+  mkdir -p "$T/nodocker"
+  printf '#!/bin/bash\n[ "$*" != "ps -q --no-trunc" ] || exit 1\nexec "%s" "$@"\n' "$(command -v docker)" >"$T/nodocker/docker"
+  chmod +x "$T/nodocker/docker"
+  test_record "$WORK" active
+  OUT=$(PATH="$T/nodocker:$PATH" make --no-print-directory -C "$WORK" up </dev/null 2>&1)
+  RC=$?
+  expect "When Docker cannot say which containers run, nothing is started" refused 'does not say which containers are running'
+  none
+  lock_hold
+  mk up
+  expect "While a move or a restore holds the lock, make up starts nothing" refused 'Another command is working with the world'
+  none
+  lock_drop
   # The Minecraft EULA is not accepted here, so the server ends by itself.
   test_record "$WORK" active
   OUT=$(UP_TIMEOUT=90 make --no-print-directory -C "$WORK" up </dev/null 2>&1)
@@ -698,6 +792,7 @@ unknown-format|A newer format, correctly sealed|$DAMAGED
 extra-key|An unknown line, correctly sealed|$DAMAGED
 twice|The state twice, correctly sealed|$DAMAGED
 foreign|The record of another Mac|another Mac
+copied|The record of another settings folder|another settings folder
 no-mac-id|This Mac cannot be identified|$DAMAGED
 creating|State creating|may not run the world now
 setup-incomplete|State setup-incomplete|may not run the world now

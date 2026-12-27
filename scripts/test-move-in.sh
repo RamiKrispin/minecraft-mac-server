@@ -109,10 +109,12 @@ finish() {
   exit $?
 }
 
-# Checksums and names of everything below a folder.
+# Checksums and names of everything below a folder, or of a file. The lock file
+# stays after a command and holds its number, so it is left out.
 tree_sum() {
   [ -e "$1" ] || { printf missing; return; }
-  (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40
+  if [ -f "$1" ]; then shasum <"$1" | cut -c1-40; return; fi
+  (cd "$1" && find . ! -name .world-lock -print | sort && find . -type f ! -name .world-lock -exec shasum {} + | sort) | shasum | cut -c1-40
 }
 real_settings_sum() { [ ! -d "$REAL_SETTINGS" ] || (cd "$REAL_SETTINGS" && find . ! -path './.backup-lock*' -type f -exec shasum {} + 2>/dev/null | sort | shasum); }
 
@@ -183,11 +185,12 @@ perl -0777 -i -pe '
   $n += s/(  unpack_backup "\$MI_INCOMING" )/  [ "\${KILL_AT:-}" != unpack ] || { tar -xzf "\$MI_ARCHIVE" -C "\$MI_INCOMING"; rm -f "\$MI_INCOMING\/data\/world\/level.dat"; kill -9 \$\$; }\n$1/;
   $n += s/(  pass "Recorded: the move is complete[^\n]*\n)/$1  at placed-record\n/;
   $n += s/(      pass "What was in the data folder is kept[^\n]*\n)/$1      at renamed\n/;
+  $n += s/(    ws_remove_marker "\$SRV_DATA"\n)/$1    at marker-gone\n/;
   $n += s/(  world_state "\$SRV_DATA"\n  if \[ "\$SRV_STATE" != world \]; then\n    refuse "The world in the data)/  at in-place\n$1/;
   $n += s/(  if ! ws_update active )/  at before-active\n$1/;
   $n += s/(  if ! ws_update aborted )/  at before-abort\n$1/;
   $n += s/(  section "Release file"\n)/  at before-release\n$1/;
-  $n == 11 or die "only $n of 11 stop points\n";' "$WORK/scripts/move-in.sh" && bash -n "$WORK/scripts/move-in.sh" ||
+  $n == 12 or die "only $n of 12 stop points\n";' "$WORK/scripts/move-in.sh" && bash -n "$WORK/scripts/move-in.sh" ||
   { fail "The copy got its stop points" "Nothing else was run."; show "$LOG"; finish; }
 
 # The old Mac: a stand-in for the command that identifies a Mac.
@@ -300,7 +303,7 @@ moved() {
   [ "$(tree_sum "$DATA")" = "$(tree_sum "$OLD.stage/data")" ] || bad="$bad world"
   [ -z "$(ls -d "$DATA".incoming-* 2>/dev/null)" ] || bad="$bad waiting-copy-left"
   [ -z "$(ls "$STORE" | grep partial)" ] || bad="$bad partial-left"
-  [ ! -e "$MC_CONFIG_DIR/.move-lock" ] || bad="$bad lock-left"
+  lock_free || bad="$bad lock-held"
   [ -z "$bad" ]
   check $? "  ${1:-the world of the old Mac is in place, and only now play is allowed}" "$bad"
 }
@@ -512,6 +515,40 @@ killed() { # killed POINT WORDS [with a world here before]
   fi
 }
 
+# A move back to a Mac that gave its world away before: its marker is in the place
+# of the data folder, next to the folder of that move.
+back_killed() { # back_killed POINT WORDS
+  local at=$1 what=$2 other kept
+  new_setup "back-$at" world
+  other=$(. "$WORK/scripts/server.sh" && ws_new_attempt)
+  kept="$DATA.moved-20261201-120000-$other"
+  mv "$DATA" "$kept"
+  (. "$WORK/scripts/server.sh" && ws_write_marker "$DATA" "$other" "$TEST_WORLD_ID")
+  OLDER=$(tree_sum "$kept")
+  BEFORE=$(tree_sum "$DATA")
+  test_record "$WORK" handed-off "$TEST_WORLD_ID" "$other"
+  mk_typed "the other Mac has the world now" move-prepare
+  expect "Back: move-prepare goes on with the marker there" ok '^Destination code'
+  open_move
+  is_marker "$WORK" "$DATA" "$other"
+  check $? "  and leaves it in place"
+  mk move-in BACKUP="$OLD/$NAME" DRY_RUN=1
+  expect "  DRY_RUN=1 goes through" ok 'Nothing was changed'
+  KILL_AT=$at mk move-in BACKUP="$OLD/$NAME"
+  [ "$RC" -ne 0 ] && [ "$(record_of state)" = placing ]
+  check $? "$what: stopped there"
+  case "$at" in
+    marker-gone) BEFORE=missing ;;
+    before-active) BEFORE=$(tree_sum "$OLD.stage/data") ;;
+  esac
+  blocked
+  mk move-in
+  expect "  the same command finishes the move" ok '^move-in: done'
+  moved
+  [ "$(tree_sum "$kept")" = "$OLDER" ] && [ -z "$(ls -d "$DATA".before-move-* 2>/dev/null)" ]
+  check $? "  the folder of the earlier move is kept, and the marker is gone"
+}
+
 damage_group() {
   say "" && say "Damage between two runs"
   new_setup damage
@@ -554,12 +591,12 @@ damage_group() {
   new_setup locked
   open_move
   BEFORE=missing
-  mkdir "$MC_CONFIG_DIR/.move-lock" && echo $$ >"$MC_CONFIG_DIR/.move-lock/pid"
+  lock_hold
   mk move-in BACKUP="$OLD/$NAME"
-  expect "While another move command runs: refused" refused 'Another move command is running'
-  [ -e "$MC_CONFIG_DIR/.move-lock/pid" ]
+  expect "While another move command runs: refused" refused 'Another command is working with the world'
+  ! lock_free
   check $? "  and the lock of the other one stays"
-  rm -r "$MC_CONFIG_DIR/.move-lock"
+  lock_drop
   docker create --name "$TEST_PROJECT-old" --label "com.docker.compose.project=$TEST_PROJECT" --label com.docker.compose.service=minecraft \
     --entrypoint sleep "$IMAGE" 1 >/dev/null
   mk move-in BACKUP="$OLD/$NAME"
@@ -799,7 +836,7 @@ boot_group() {
   make --no-print-directory -C "$COPY" move-in BACKUP="$OLD/$NAME" </dev/null >"$T/killed.log" 2>&1 &
   n=0
   while [ "$n" -lt 120 ] && ! grep -q 'Waiting until the world is loaded' "$T/killed.log"; do sleep 1; n=$((n + 1)); done
-  p=$(cat "$MC_CONFIG_DIR/.move-lock/pid" 2>/dev/null)
+  p=$(cat "$MC_CONFIG_DIR/.world-lock" 2>/dev/null)
   # The isolated server's script first: nothing cleans up, as after a power cut.
   # shellcheck disable=SC2046
   [ -n "$p" ] && kill -9 $(pgrep -P "$p") "$p" 2>/dev/null
@@ -926,6 +963,11 @@ placed-record|Right after gate 5 is recorded|world
 renamed|After the old folder was renamed|world
 in-place|After the world was put in place|world
 before-active|Before the record opens play|world
+EOF
+several b back_killed <<EOF
+placed-record|Right after the last gate|
+marker-gone|When the marker has made room|
+before-active|When the world is in place|
 EOF
 fi
 
