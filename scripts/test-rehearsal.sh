@@ -965,6 +965,13 @@ killed() {
       fi
       ;;
   esac
+  # move-out looks at every container on this Mac, so with fewer of them than at the
+  # count it has fewer commands, and the last number may be past its end.
+  if [ "$RC" -eq 0 ] && [ "${where#at:}" != "$where" ] && [ "${4:-0}" -lt 5 ]; then
+    unpair
+    killed "$name" "$what" "at:$((${where#at:} - 40))" "$((${4:-0} + 1))"
+    return
+  fi
   [ "$RC" -ne 0 ] || bad="it was not killed; "
   states="$(rec old state), $(rec new state)"
   bad="$bad$(never_both)$(world_kept)"

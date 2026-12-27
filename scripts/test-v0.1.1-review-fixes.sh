@@ -1,6 +1,6 @@
 #!/bin/bash
 # Merge check for milestone/v0.1.1/review-fixes: the fixes of the final review of
-# v0.1.1, and every suite they touch, with one command. About 20 minutes.
+# v0.1.1, and every suite they touch, with one command. About 30 minutes.
 #
 # Usage:  scripts/test-v0.1.1-review-fixes.sh
 #
@@ -50,7 +50,7 @@ real_server() { docker inspect -f '{{.Id}} {{.State.Status}} {{.State.StartedAt}
 say "Merge check: fixes of the final review (v0.1.1), $(date '+%Y-%m-%d %H:%M %Z')"
 say "Commit: $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD), $(git status --porcelain | wc -l | tr -d ' ') uncommitted file(s)"
 say ""
-echo "Running 27 suites, four at a time. Nothing is printed until they end, about 20 minutes ..."
+echo "Running 27 suites, four at a time. Nothing is printed until they end, about 30 minutes ..."
 BEFORE=$(real_server)
 
 # The suites that boot a server share one lane, so there is never more than one test
