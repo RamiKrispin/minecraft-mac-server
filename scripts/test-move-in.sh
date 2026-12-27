@@ -667,8 +667,12 @@ abort_group() {
 # --- 2.6 The copy over the network -------------------------------------------------------------------------
 
 start_sshd() { /usr/sbin/sshd -f "$NET/cfg" -E "$NET/log" && sleep 1; }
+sshd_only_on() { # sshd_only_on ADDRESS: starts the server there and nowhere else
+  sed "s/^ListenAddress .*/ListenAddress $1/" "$NET/cfg" >"$NET/cfg.new" && mv "$NET/cfg.new" "$NET/cfg"
+  start_sshd && nc -z "$1" "$SSH_PORT" >/dev/null 2>&1
+}
 net_group() {
-  local me from n s
+  local me from n s print
   say "" && say "2.6 The copy over the network, from a test SSH server on this Mac only"
   new_setup net
   SSH_PORT=$(free_port 22900)
@@ -704,10 +708,23 @@ EOS
   mk move-in FROM="$from"
   expect "An old Mac that does not answer: refused" refused 'does not answer'
   blocked
-  if ! start_sshd || ! nc -z 127.0.0.1 "$SSH_PORT"; then
+  # "localhost" has two addresses, and which one comes first depends on the network
+  # of the day. The name must work when only one of them answers, whichever it is.
+  print=$(ssh-keygen -lf "$NET/host.pub" | awk '{ print $2 }' | sed 's/[+/]/./g')
+  if ! sshd_only_on ::1; then
+    skip "The rest of the network copy" "The test SSH server could not start on IPv6."
+    return
+  fi
+  mk move-in FROM="$from" DRY_RUN=1
+  expect "An old Mac that answers only on IPv6 is found" ok "$print"
+  stop_sshd
+  sleep 1
+  if ! sshd_only_on 127.0.0.1; then
     skip "The rest of the network copy" "The test SSH server could not start."
     return
   fi
+  mk move-in FROM="$from" DRY_RUN=1
+  expect "An old Mac that answers only on IPv4 is found" ok "$print"
   for s in "-oProxyCommand=x@y" "a@-b" "a b@c" "a@b;c" "nobody" "$me@localhost:../x" "$me@localhost:x;y" "$me@localhost:\$x" "$me@localhost:-x"; do
     OUT=$(cd "$WORK" && FROM="$s" ./scripts/move-in.sh in </dev/null 2>&1)
     [ $? -eq 2 ] || fail "FROM=$s is refused" "$(printf '%s\n' "$OUT" | head -2)"
@@ -716,7 +733,7 @@ EOS
   check $? "A FROM that is no user, host, and plain folder is refused before anything connects"
   s=$(tree_sum "$HERE")
   mk move-in FROM="$from" DRY_RUN=1
-  expect "DRY_RUN=1 shows the fingerprint and connects no further" ok "$(ssh-keygen -lf "$NET/host.pub" | awk '{ print $2 }' | sed 's/[+/]/./g')"
+  expect "DRY_RUN=1 shows the fingerprint and connects no further" ok "$print"
   [ "$(tree_sum "$HERE")" = "$s" ] && [ ! -s "$NET/calls" ]
   check $? "  and changes nothing"
   mk_typed "yes" move-in FROM="$from"

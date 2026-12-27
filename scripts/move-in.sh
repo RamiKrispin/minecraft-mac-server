@@ -399,13 +399,19 @@ mi_net_close() {
 
 # Shows the fingerprint of the old Mac. Nothing is sent but the question for it.
 mi_net_key() {
-  local prints
+  local prints family
   MI_TMP=$(mktemp -d /tmp/mcms-move.XXXXXX) || return 1
   mi_ssh_options
   info "Asking the old Mac for its fingerprint"
-  # Twice: the first answer of a Mac that was idle can be too late.
-  ssh-keyscan -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"
-  [ -s "$MI_TMP/known" ] || { sleep 2; ssh-keyscan -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"; }
+  # ssh-keyscan tries only the first address of a name, and that can be one that
+  # does not work, while ssh goes on to the next. So IPv4 and IPv6 are asked by
+  # name as well. More than once also because the first answer of a Mac that was
+  # idle can be too late.
+  for family in "" -4 -6; do
+    [ -z "$family" ] || sleep 1
+    ssh-keyscan ${family:+"$family"} -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"
+    [ ! -s "$MI_TMP/known" ] || break
+  done
   if [ ! -s "$MI_TMP/known" ]; then
     refuse "The old Mac does not answer over the network" \
       "Check that both Macs are on the same home network, that the old Mac is awake, and the name after the @." \
