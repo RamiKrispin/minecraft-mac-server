@@ -34,7 +34,7 @@ say() { printf '%s\n' "$*" | sed "s|${HOME:-/nonexistent}|~|g" | tee -a "$RESULT
 
 # The server parts are runs of their own below. The other parts need the real port,
 # and so your server stopped.
-EXPECTED='With a real test server|With real servers|Start failure path|Load a backup in a separate server|Backups of a running server|Real launchd checks|The commands against a real server|shellcheck'
+EXPECTED='With a real test server|With real servers|Start failure path|Load a backup in a separate server|Backups of a running server|Real launchd checks|The commands against a real server|make update: documented, its code has not merged here yet|shellcheck'
 
 trap 'trap "" INT TERM; for p in $(jobs -p); do pkill -TERM -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; wait; boot_unlock; echo; echo "Stopped. No result."; exit 130' INT TERM
 
