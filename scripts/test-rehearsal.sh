@@ -1061,13 +1061,13 @@ versions_of() {
 }
 # What differs between two data folders in the world and the player files. A backup
 # leaves out what the server makes again: programs, caches, logs, the session lock,
-# and the values of the secret settings (AR_SECRET_PROPERTIES in lib/archive.sh).
+# and the values of three secret settings. Those are written down here, not read from
+# the scripts: if a backup ever blanks another setting, this check has to notice.
 world_diff() {
-  local secret
+  local secret='rcon\.password|management-server-secret|management-server-tls-keystore-password'
   diff -rq -x session.lock "$1/world" "$2/world"
   cmp "$1/whitelist.json" "$2/whitelist.json"
   cmp "$1/ops.json" "$2/ops.json"
-  secret=$(. "$ROOT/scripts/lib/archive.sh" && printf '%s' "$AR_SECRET_PROPERTIES" | sed 's/\./\\./g' | tr ' ' '|')
   # Names of settings only: a value could be a password.
   diff <(grep -vE "^($secret)=" "$1/server.properties") <(grep -vE "^($secret)=" "$2/server.properties") |
     sed -n 's/^[<>] \([^=]*\).*/server.properties differs: \1/p' | sort -u

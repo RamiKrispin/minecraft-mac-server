@@ -2,7 +2,7 @@
 # Release checks for v0.1.1: move to another Mac.
 #
 # Usage:
-#   scripts/test-v0.1.1.sh --no-boot        quick look, about 10 minutes; your
+#   scripts/test-v0.1.1.sh --no-boot        quick look, about 13 minutes; your
 #                                           server keeps running. Always INCOMPLETE
 #   scripts/test-v0.1.1.sh --stop-server    every automatic test, about 45 minutes;
 #                                           stops your server for the last part of
@@ -227,7 +227,7 @@ run_suites() {
   say ""
   if [ "$MODE" = --no-boot ]; then
     say "=== Suites that boot no server (your server keeps running)"
-    say "        About 8 minutes. Nothing is printed until they end ..."
+    say "        About 12 minutes. Nothing is printed until they end ..."
   else
     say "=== Suites that run next to your server"
     say "        About 30 minutes. Nothing is printed until they end ..."
