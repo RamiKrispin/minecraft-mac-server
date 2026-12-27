@@ -58,7 +58,7 @@ A repository scan finds no Tailscale auth keys, Floodgate private keys, `.env`, 
 
 ## AT-14 Cross-Mac move
 
-**Successful move.** Given a world with a recognizable test sign on the old Mac, when the new Mac is set up from a fresh clone and the move is completed, then all five gates passed, the server starts, the sign is present, the versions, allowlist, and operators match the source, and `make up` on the old Mac refuses, also from a checkout of an older release.
+**Successful move.** Given a world with a recognizable test sign on the old Mac, when the new Mac is set up from a fresh clone and the move is completed, then all five gates passed, the server starts, the sign is present, the versions, allowlist, and operators match the source, and `make up` on the old Mac refuses. From a checkout of an older release, `make up` and `make restore` refuse there too.
 
 **Failed moves.** Run each case on the new Mac:
 

@@ -488,16 +488,23 @@ ws_update() {
 # it is started with 9>&-.
 WS_LOCKED=0
 ws_lock() {
-  local pid
+  local pid rc
   [ "$WS_LOCKED" -eq 0 ] || return 0
   if ! { exec 9>>"$WS_LOCK"; } 2>/dev/null; then
     refuse "The settings folder cannot be written: $(settings_show)"
     return 1
   fi
-  if ! /usr/bin/perl -MFcntl=:flock -e '
+  /usr/bin/perl -MErrno=EWOULDBLOCK -MFcntl=:flock -e '
     open(my $h, ">>&=", 9) or exit 2;
-    for (1 .. 50) { flock($h, LOCK_EX | LOCK_NB) and exit 0; select(undef, undef, undef, 0.1) }
-    exit 1' 2>/dev/null; then
+    for (1 .. 50) { flock($h, LOCK_EX | LOCK_NB) and exit 0; exit 2 if $! != EWOULDBLOCK; select(undef, undef, undef, 0.1) }
+    exit 1' 2>/dev/null
+  rc=$?
+  if [ "$rc" -gt 1 ]; then
+    exec 9>&-
+    refuse "The settings folder is on a drive that cannot lock files: $(settings_show)" "Keep it on this Mac's own disk (MC_CONFIG_DIR)."
+    return 1
+  fi
+  if [ "$rc" -eq 1 ]; then
     exec 9>&-
     pid=$(head -c 20 "$WS_LOCK" 2>/dev/null | tr -cd 0-9)
     refuse "Another command is working with the world of this Mac${pid:+ (process $pid)}" \

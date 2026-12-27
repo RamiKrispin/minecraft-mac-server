@@ -55,7 +55,7 @@ The commands are in [Move to another Mac](08-operations.md#move-to-another-mac).
 - [ ] Remote Login on the old Mac is off again.
 - [ ] `make backup` and `make backup-schedule` on the new Mac.
 - [ ] `make up` on the old Mac refuses.
-- [ ] Delete the copies of the move files. Delete the `.moved-` folder later, when you are sure.
+- [ ] Delete the copies of the move files. Delete the `.moved-` folder later, when you are sure. Leave the small marker file in the place of the old data folder.
 
 ## Updates
 
