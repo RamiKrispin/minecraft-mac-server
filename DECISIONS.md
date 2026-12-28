@@ -106,7 +106,7 @@
 
 ## ADR-014 — Play is blocked unless this Mac's record allows it
 
-**Decision (2026-12-26):** Each settings folder holds one record, `world-state`. The server starts only when that record says that this Mac may run the world. `make up`, `make data-init`, and `make restore` read it first, and the start gate reads it again just before the container starts. A record that is missing, empty, cut off, unreadable, unknown, or written on another Mac blocks play.
+**Decision (2026-12-26):** Each settings folder holds one record, `world-state`. The server starts only when that record says that this Mac may run the world. `make up`, `make data-init`, and `make restore` read it first, and the start gate reads it again just before the container starts. A record that is missing, empty, cut off, unreadable, unknown, or written on another Mac or for another settings folder blocks play.
 
 - **The record** holds the state, a random ID of the world, the ID of the move, and a hashed identifier of this Mac. It replaces the "active host" row planned for the profile, because the operator edits the profile by hand.
 - **A move is proven by files, not by trust.** The old Mac writes a handoff file as its last step, after it has retired its world. The new Mac cannot open the world without it. Cancelling after that needs a release file from the new Mac.
@@ -114,8 +114,15 @@
 - **Existing setups run `make world-claim` once**, with a typed confirmation that no other Mac runs the world.
 - **One deliberate way past the block** (decided 2026-12-26): `make world-recover`, for a Mac that is lost or broken, or for a lost or damaged record. The operator types "the other Mac will never run this world again". The record keeps the date and the reason, and `make health` warns about it. It is never offered as a retry or as a way to cancel.
 
-The formats of the record, the handoff file, and the release file are fixed in the header of `scripts/lib/world-state.sh`.
+**Added by the final review (2026-12-26):**
+
+- **A marker file takes the place of the data folder** on the Mac that gave its world away. Releases before 0.1.1 do not know the record: `make restore` of 0.0.3 and 0.1.0 creates a missing data folder, and `make up` would then run the old copy. They refuse a file in that place, and Docker cannot mount it. Only `make move-cancel`, `make move-in`, and `make world-recover` remove it, each just before a world goes there.
+- **The record belongs to its settings folder**, by a hash of the folder's path. A copy of the folder on the same Mac would otherwise stay "active" after the world has moved. A folder that was moved or renamed is blocked too, until it is back or `make world-recover` is run.
+- **One lock for each settings folder** (`.world-lock`, a kernel lock) covers every command that moves, restores, or starts the world. It ends with its process, so nothing is left behind after a crash or a power cut.
+- **The world is compared with its backup once more** after the rename and before the handoff file, when nothing can start a server on it any more.
+
+The formats of the record, the handoff file, the release file, and the marker are fixed in the header of `scripts/lib/world-state.sh`.
 
 **Why:** At most one Mac may be able to open the world, also after a failure or a restart. Two copies that were both played on cannot be merged. The scripts cannot tell an old setup from a lost record, so "missing" has to block.
 
-**Consequence:** The first `make up` after an upgrade from 0.1.0 is refused until `make world-claim`. There is no live link between the Macs: someone who edits these files by hand, or starts a renamed data folder with their own Docker commands, can get around the block. The checksums in the files catch damage, not forgery. `make world-recover` cannot reach the other Mac: a wrong confirmation can open the world twice.
+**Consequence:** The first `make up` after an upgrade from 0.1.0 is refused until `make world-claim`. There is no live link between the Macs: someone who edits these files by hand, or starts a renamed data folder with their own Docker commands, can get around the block. A release before 0.1.1 can also still restore a backup into a data folder of its own, where no marker is. The checksums in the files catch damage, not forgery. `make world-recover` cannot reach the other Mac: a wrong confirmation can open the world twice.

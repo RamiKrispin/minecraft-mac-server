@@ -82,7 +82,7 @@ bk_traps() {
 
 # One backup at a time on this Mac.
 bk_lock() {
-  local pid
+  local pid boot
   mkdir -p "$SRV_ROOT/runtime" || refuse "The runtime folder could not be created" || return 1
   if ! mkdir "$BK_LOCK" 2>/dev/null; then
     pid=$(cat "$BK_LOCK/pid" 2>/dev/null)
@@ -91,7 +91,9 @@ bk_lock() {
       sleep 2
       pid=$(cat "$BK_LOCK/pid" 2>/dev/null)
     fi
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    # A number from before the Mac last started belongs to another program now.
+    boot=$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$(stat -f %m "$BK_LOCK" 2>/dev/null || echo 0)" -ge "${boot:-0}" ]; then
       refuse "Another backup is running (process $pid)" "Wait for it to finish, then try again."
       return 1
     fi

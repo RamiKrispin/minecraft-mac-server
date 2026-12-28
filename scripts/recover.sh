@@ -42,45 +42,11 @@ RC_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 . "$RC_DIR/lib/recover-common.sh" || exit 1
 
 RC_PHRASE="the other Mac will never run this world again"
-RC_LOCK="$SETTINGS_DIR/.move-lock"     # shared with the move commands
-RC_LOCKED=0
 RC_SEEN=""              # the record as it was when the operator was asked
 RC_ID=""                # the world ID that the record gets
 RC_FROM=""              # where RC_ID comes from, for the screen
 RC_KNOWN=""             # the world ID that the record is sure of, or ""
 RC_MACS=""              # the Macs whose backups count as this Mac's own
-
-rc_cleanup() {
-  rs_cleanup
-  if [ "$RC_LOCKED" -eq 1 ]; then
-    rm -f "${RC_LOCK:?}/pid"
-    rmdir "$RC_LOCK" 2>/dev/null
-  fi
-}
-
-# One command at a time that changes the record of this settings folder.
-rc_lock() {
-  local pid
-  if ! mkdir "$RC_LOCK" 2>/dev/null; then
-    [ -d "$RC_LOCK" ] || refuse "The settings folder cannot be written: $(settings_show)" || return 1
-    pid=$(cat "$RC_LOCK/pid" 2>/dev/null)
-    if [ -z "$pid" ]; then
-      # Another command may be between its mkdir and writing its number.
-      sleep 2
-      pid=$(cat "$RC_LOCK/pid" 2>/dev/null)
-    fi
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      refuse "Another move command is running (process $pid)" "Wait for it to finish, then try again."
-      return 1
-    fi
-    note "A command that did not finish left its lock behind; taking it over."
-    rm -f "${RC_LOCK:?}/pid"
-    rmdir "$RC_LOCK" 2>/dev/null
-    mkdir "$RC_LOCK" 2>/dev/null || refuse "Another move command is running" "Wait for it to finish, then try again." || return 1
-  fi
-  RC_LOCKED=1
-  printf '%s\n' "$$" >"$RC_LOCK/pid"
-}
 
 # The record file as it is now, whatever it is: a good one, a damaged one, none.
 rc_record_print() { { ls -ldT "$WS_FILE" && cat "$WS_FILE"; } 2>/dev/null | shasum | cut -c1-40; }
@@ -95,9 +61,14 @@ rc_check_record() {
   RC_MACS=$me
   case "$WS_STATUS:$WS_STATE" in
     ok:active)
-      refuse "There is nothing to recover: this Mac may run its world" \
-        "To start it: 'make up'. To go back to a backup: 'make restore BACKUP=<file>'."
-      return 1
+      # With the marker of a move, the record is from before that move: put back by
+      # hand, or by Time Machine.
+      if [ "$SRV_STATE" != moved ]; then
+        refuse "There is nothing to recover: this Mac may run its world" \
+          "To start it: 'make up'. To go back to a backup: 'make restore BACKUP=<file>'."
+        return 1
+      fi
+      RC_KNOWN=$WS_WORLD
       ;;
     ok:placing)
       refuse "A move to this Mac is at its last step, and only has to be finished" \
@@ -115,9 +86,10 @@ rc_check_record() {
       ;;
     ok:handed-off) RC_KNOWN=$WS_WORLD ;;
     ok:setup-incomplete | ok:aborted | missing:* | damaged:* | unreadable:*) ;;
-    foreign:*)
-      # The settings of a Mac that this one replaces. That record is complete, so
-      # it can say which world it was, but not that this Mac may run it.
+    foreign:* | copied:*)
+      # The settings of a Mac that this one replaces, or a folder that was moved.
+      # That record is complete, so it can say which world it was, but not that
+      # this Mac may run it.
       RC_MACS="$me $(ws_doc_get mac_id)"
       [ "$(ws_doc_get state)" != active ] || RC_KNOWN=$(ws_doc_get world_id)
       ;;
@@ -145,6 +117,7 @@ rc_show() {
   case "$SRV_STATE" in
     world) holds="holds a saved world" ;;
     missing) holds="does not exist" ;;
+    moved) holds="its world moved to another Mac" ;;
     empty) holds="is empty" ;;
     *) holds="holds no readable world" ;;
   esac
@@ -166,6 +139,10 @@ rc_confirm() {
   note "two copies of a world that were both played on cannot be merged."
   if [ "$WS_STATE" = handed-off ]; then
     note "The world was handed to another Mac. What was played there since is lost, unless you have its backup."
+  elif [ "$WS_STATUS" = copied ]; then
+    note "These settings were made in another folder. If that folder is still in use, stop here: the world belongs to it."
+  elif [ "$SRV_STATE" = moved ]; then
+    note "The world moved to another Mac. What was played there since is lost, unless you have its backup."
   elif [ "$WS_STATE" = setup-incomplete ]; then
     note "A move to this Mac is open. If the old Mac still works, finish it with 'make move-in', or give it up with 'make move-abort'."
   fi
@@ -282,6 +259,8 @@ rc_open() {
   local step aside
   step="recovered-$(date +%Y%m%d)-$1"
   section "World record"
+  # The world is on the disk before the record says that it may run.
+  sync
   world_state "$SRV_DATA"
   if [ "$SRV_STATE" != world ]; then
     refuse "The world in the data folder cannot be read: $(show_path "$SRV_DATA")"
@@ -336,13 +315,13 @@ rc_run() {
   resolve_config || return 1
   check_not_shut_away || return 1
   pass "Data folder: $(show_path "$SRV_DATA")"
-  rc_lock || return 1
+  ws_lock || return 1
 
   section "What is known"
   ws_load
+  world_state "$SRV_DATA"
   rc_check_record || return 1
   RC_SEEN=$(rc_record_print)
-  world_state "$SRV_DATA"
   rc_show
   rs_check_stopped || return 1
 
@@ -387,8 +366,8 @@ rc_main() {
     return 2
   fi
   # shellcheck disable=SC2034 # read by restore.sh
-  RS_COMMAND="make world-recover"
-  trap rc_cleanup EXIT
+  RS_COMMAND="make world-recover" RS_OVER_MARKER=1
+  trap rs_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP

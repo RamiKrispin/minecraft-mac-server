@@ -211,22 +211,30 @@ refuses() {
   [ -z "$(containers)" ] && ! listens "$PORT"
   check $? "$1: no server container exists, and nothing listens on port $PORT"
 }
+# The marker that the move left stops it: it does not know the record.
+OLDER_CHECK="make up and make restore refuse in a checkout of v0.1.0 too"
 older_release_refuses() {
-  local data
+  local data sum backup
   data=$(data_folder)
   if ! git rev-parse -q --verify v0.1.0 >/dev/null; then
-    skip "make up refuses in a checkout of v0.1.0 too" "The tag v0.1.0 is not in this clone. Run 'git fetch --tags'."
-  elif [ -z "$data" ] || [ -e "$data" ]; then
-    # It would not know the record, so it is not even tried.
-    fail "make up refuses in a checkout of v0.1.0 too" "Not tried: the data folder is still there."
+    skip "$OLDER_CHECK" "The tag v0.1.0 is not in this clone. Run 'git fetch --tags'."
+  elif [ -z "$data" ] || ! (. scripts/server.sh && ws_is_marker "$data") 2>/dev/null; then
+    # It does not know the record, so without the marker it is not even tried.
+    fail "$OLDER_CHECK" "Not tried: the marker file of the move is not in the place of the data folder."
   else
     mkdir -p "$T/v010" && git -C "$(git rev-parse --show-toplevel)" archive v0.1.0 | tar -x -C "$T/v010"
     # The project name and port of this checkout.
     cp compose.yaml compose.minecraft.yaml "$T/v010/"
+    sum=$(shasum <"$data")
+    backup=$(ls "$SETTINGS_DIR"/move/mcms-*-pre-move.tar.gz 2>/dev/null | tail -1)
     OUT=$(make --no-print-directory -C "$T/v010" up </dev/null 2>&1)
     RC=$?
-    [ "$RC" -ne 0 ] && says 'data folder does not exist' && [ ! -e "$data" ] && [ -z "$(containers)" ]
-    check $? "make up refuses in a checkout of v0.1.0 too"
+    if [ "$RC" -ne 0 ] && says 'is a file, not a folder'; then
+      OUT=$(make --no-print-directory -C "$T/v010" restore BACKUP="$backup" </dev/null 2>&1)
+      RC=$?
+    fi
+    [ "$RC" -ne 0 ] && says 'is a file, not a folder' && [ -f "$data" ] && [ "$(shasum <"$data")" = "$sum" ] && [ -z "$(containers)" ]
+    check $? "$OLDER_CHECK"
   fi
 }
 
@@ -416,7 +424,7 @@ part_old() {
   [ "$(state)" = handed-off ]
   check $? "Old Mac: the record says handed off"
   line=$(ls -d "$DATA".moved-*-"$code" 2>/dev/null)
-  [ ! -e "$DATA" ] && [ -f "$line/world/level.dat" ]
+  [ ! -d "$DATA" ] && [ -f "$line/world/level.dat" ]
   check $? "Old Mac: the data folder is renamed, not deleted"
   NAMES_FILE="$line/whitelist.json"
   [ -n "$(recall moved_sum)" ] || remember moved_sum "$(tree_sum "$line")"
@@ -901,7 +909,7 @@ part_after() {
   [ -z "$REAL_CONFIG" ] || export MC_CONFIG_DIR="$REAL_CONFIG"
   # The container of the development world, so that this Mac is as it was.
   for f in $(containers); do docker rm "$f" >/dev/null 2>&1; done
-  [ "$(state)" = handed-off ] && [ ! -e "$DATA" ]
+  [ "$(state)" = handed-off ] && (. scripts/server.sh && ws_is_marker "$DATA") 2>/dev/null
   check $? "Development world: the moved world stays retired on this Mac"
   show ""
   show "  To use the development world later, in a Terminal window:"

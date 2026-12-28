@@ -51,8 +51,6 @@ MI_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 # shellcheck source=lib/restore-common.sh
 . "$MI_DIR/lib/restore-common.sh" || exit 1
 
-MI_LOCK="$SETTINGS_DIR/.move-lock"     # shared with the old Mac's commands
-MI_LOCKED=0
 MI_CLOSE_PHRASE="close the world on this Mac"
 MI_BACK_PHRASE="the other Mac has the world now"
 MI_MATCH_PHRASE="the fingerprints match"
@@ -78,10 +76,6 @@ mi_cleanup() {
   mi_net_close
   [ -z "$MI_PARTIAL" ] || rm -f "${MI_PARTIAL:?}"
   case "$MI_TMP" in /tmp/mcms-move.??????) rm -rf "${MI_TMP:?}" ;; esac
-  if [ "$MI_LOCKED" -eq 1 ]; then
-    rm -f "${MI_LOCK:?}/pid"
-    rmdir "$MI_LOCK" 2>/dev/null
-  fi
 }
 
 mi_start() {
@@ -90,30 +84,6 @@ mi_start() {
   trap 'printf "\nInterrupted. Run '"'make move-status'"' to see where the move is.\n"; exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
-}
-
-# One move command at a time in this settings folder.
-mi_lock() {
-  local pid
-  if ! mkdir "$MI_LOCK" 2>/dev/null; then
-    [ -d "$MI_LOCK" ] || refuse "The settings folder cannot be written: $(settings_show)" || return 1
-    pid=$(cat "$MI_LOCK/pid" 2>/dev/null)
-    if [ -z "$pid" ]; then
-      # Another command may be between its mkdir and writing its number.
-      sleep 2
-      pid=$(cat "$MI_LOCK/pid" 2>/dev/null)
-    fi
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      refuse "Another move command is running (process $pid)" "Wait for it to finish, then try again."
-      return 1
-    fi
-    note "A move command that did not finish left its lock behind; taking it over."
-    rm -f "${MI_LOCK:?}/pid"
-    rmdir "$MI_LOCK" 2>/dev/null
-    mkdir "$MI_LOCK" 2>/dev/null || refuse "Another move command is running" "Wait for it to finish, then try again." || return 1
-  fi
-  MI_LOCKED=1
-  printf '%s\n' "$$" >"$MI_LOCK/pid"
 }
 
 # mi_step NAME WORDS: the step that starts now, for the message after a failure
@@ -171,8 +141,11 @@ mi_check_place() {
     refuse "The data folder is a link: $(show_path "$SRV_DATA")" "Set MC_DATA_DIR in .env to the real folder, then try again."
     return 1
   fi
-  if [ -e "$SRV_DATA" ] && [ ! -d "$SRV_DATA" ]; then
-    refuse "The data folder path is a file, not a folder: $(show_path "$SRV_DATA")" "Check MC_DATA_DIR in .env."
+  # The marker of a move away from this Mac gives its place to the world that
+  # comes back (mi_place).
+  if [ -e "$SRV_DATA" ] && [ ! -d "$SRV_DATA" ] && ! ws_is_marker "$SRV_DATA"; then
+    refuse "The data folder path is a file, not a folder: $(show_path "$SRV_DATA")" \
+      "Check MC_DATA_DIR in .env. If the path is right, move that file aside, then try again."
     return 1
   fi
   case "$SRV_DATA" in
@@ -426,13 +399,19 @@ mi_net_close() {
 
 # Shows the fingerprint of the old Mac. Nothing is sent but the question for it.
 mi_net_key() {
-  local prints
+  local prints family
   MI_TMP=$(mktemp -d /tmp/mcms-move.XXXXXX) || return 1
   mi_ssh_options
   info "Asking the old Mac for its fingerprint"
-  # Twice: the first answer of a Mac that was idle can be too late.
-  ssh-keyscan -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"
-  [ -s "$MI_TMP/known" ] || { sleep 2; ssh-keyscan -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"; }
+  # ssh-keyscan tries only the first address of a name, and that can be one that
+  # does not work, while ssh goes on to the next. So IPv4 and IPv6 are asked by
+  # name as well. More than once also because the first answer of a Mac that was
+  # idle can be too late.
+  for family in "" -4 -6; do
+    [ -z "$family" ] || sleep 1
+    ssh-keyscan ${family:+"$family"} -T 10 -t ed25519 "$MI_HOST" 2>/dev/null | grep -v '^#' >"$MI_TMP/known"
+    [ ! -s "$MI_TMP/known" ] || break
+  done
   if [ ! -s "$MI_TMP/known" ]; then
     refuse "The old Mac does not answer over the network" \
       "Check that both Macs are on the same home network, that the old Mac is awake, and the name after the @." \
@@ -461,7 +440,7 @@ mi_net_open() {
   MI_NET=1
   ssh "${MI_OPTS[@]}" -M -o ControlPersist=120 -o PubkeyAuthentication=no \
     -o PreferredAuthentications=keyboard-interactive,password -o NumberOfPasswordPrompts=3 \
-    -f -N "$MI_TARGET" 2>"$MI_TMP/err"
+    -f -N "$MI_TARGET" 2>"$MI_TMP/err" 9>&-
   rc=$?
   [ "$rc" -ne 0 ] || { pass "Connected to the old Mac"; return 0; }
   if grep -qi 'host key verification failed\|identification has changed' "$MI_TMP/err"; then
@@ -489,7 +468,7 @@ mi_copy_net() { # mi_copy_net NAME TARGET
   elif grep -qi 'no such file' "$MI_TMP/err"; then
     refuse "The old Mac does not have the file $1 in its move folder" "Run 'make move-out' there again, as before. It puts all three files there."
   else
-    refuse "The file could not be copied completely: $1" "Is there room in the backup folder? $(tail -1 "$MI_TMP/err")"
+    refuse "The file could not be copied completely: $1" "Is there room in the backup folder? $(tail -1 "$MI_TMP/err" | tr -cd '[:print:]' | cut -c1-200)"
   fi
   return 1
 }
@@ -622,7 +601,7 @@ mi_gate_world() {
   pass "The allowlist and the operators match the old Mac"
   info "Now the isolated test server (make restore-test). No player can join it."
   printf '\n'
-  if ! env -u ALLOW_VERSION_CHANGE -u FROM BACKUP="$MI_ARCHIVE" SIGN="$HO_SIGN" SIGN_TEXT="$HO_TEXT" "$MI_DIR/restore-test.sh"; then
+  if ! env -u ALLOW_VERSION_CHANGE -u FROM BACKUP="$MI_ARCHIVE" SIGN="$HO_SIGN" SIGN_TEXT="$HO_TEXT" "$MI_DIR/restore-test.sh" 9>&-; then
     printf '\n'
     refuse "The world was not proven in the isolated test server"
     return 1
@@ -671,6 +650,8 @@ mi_place() {
       rm -f "$SRV_DATA/.DS_Store"
       rmdir "$SRV_DATA" 2>/dev/null
     fi
+    # The marker that a move away from this Mac left. The world comes back here.
+    ws_remove_marker "$SRV_DATA"
     if [ -e "$SRV_DATA" ] || [ -L "$SRV_DATA" ]; then
       old="$SRV_DATA.before-move-$(date +%Y%m%d-%H%M%S)"
       if [ -e "$old" ] || [ -L "$old" ] || ! mv "$SRV_DATA" "$old"; then
@@ -691,6 +672,8 @@ mi_place() {
   fi
   pass "The world is in the data folder: $p"
   mi_drop_incoming || return 1
+  # The world is on the disk before the record says that it may run.
+  sync
   if ! ws_update active "$HO_WORLD" none; then
     refuse "The world record could not be written: $WS_ERROR"
     return 1
@@ -734,7 +717,7 @@ mi_prepare() {
   resolve_config || return 1
   mi_check_place || return 1
   pass "The world will go to $(show_path "$SRV_DATA")"
-  mi_lock || return 1
+  ws_lock || return 1
 
   section "World record"
   ws_load
@@ -855,7 +838,7 @@ mi_run() {
   resolve_config || return 1
   mi_check_place || return 1
   pass "The world will go to $(show_path "$SRV_DATA")"
-  [ "$MI_DRY" -eq 1 ] || mi_lock || return 1
+  [ "$MI_DRY" -eq 1 ] || ws_lock || return 1
 
   section "World record"
   ws_load
@@ -971,7 +954,12 @@ mi_release() {
     fi
     note "A damaged release file was renamed to ${aside##*/}."
   fi
-  if ! printf 'attempt=%s\nworld_id=%s\nfrom_mac=%s\ncreated=%s\n' "$MI_ATTEMPT" "$WS_WORLD" "$(ar_mac_id)" "$(ws_now)" | ws_write_release "$f"; then
+  if ! ws_write_release "$f" <<EOT; then
+attempt=$MI_ATTEMPT
+world_id=$WS_WORLD
+from_mac=$(ar_mac_id)
+created=$(ws_now)
+EOT
     refuse "The release file could not be written: $WS_ERROR" "The move is given up all the same. Run 'make move-abort' again to write the file."
     return 1
   fi
@@ -985,7 +973,7 @@ mi_abort() {
   check_overrides || return 1
   resolve_config || return 1
   mi_store || return 1
-  mi_lock || return 1
+  ws_lock || return 1
 
   section "World record"
   ws_load

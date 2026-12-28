@@ -54,6 +54,8 @@ REAL_ENV=$SETTINGS_ENV
 REAL_AGENT="$HOME/Library/LaunchAgents/local.minecraft-mac-server.backup.plist"
 # shellcheck source=lib/test-record.sh
 . "$ROOT/scripts/lib/test-record.sh" || exit 1
+# shellcheck source=lib/test-old-releases.sh
+. "$ROOT/scripts/lib/test-old-releases.sh" || exit 1
 # shellcheck source=lib/test-boot-lock.sh
 . "$ROOT/scripts/lib/test-boot-lock.sh" || exit 1
 T=$(mktemp -d "$ROOT/tmp/move-out.XXXXXX") || exit 1
@@ -103,10 +105,12 @@ finish() {
   exit $?
 }
 
-# Checksums and names of everything below a folder.
+# Checksums and names of everything below a folder, or of a file. The lock file
+# stays after a command and holds its number, so it is left out.
 tree_sum() {
   [ -e "$1" ] || { printf missing; return; }
-  (cd "$1" && find . -print | sort && find . -type f -exec shasum {} + | sort) | shasum | cut -c1-40
+  if [ -f "$1" ]; then shasum <"$1" | cut -c1-40; return; fi
+  (cd "$1" && find . ! -name .world-lock -print | sort && find . -type f ! -name .world-lock -exec shasum {} + | sort) | shasum | cut -c1-40
 }
 real_settings_sum() { [ ! -d "$REAL_SETTINGS" ] || (cd "$REAL_SETTINGS" && find . ! -path './.backup-lock*' -type f -exec shasum {} + 2>/dev/null | sort | shasum); }
 real_agent_sum() { [ ! -f "$REAL_AGENT" ] || shasum <"$REAL_AGENT"; }
@@ -238,7 +242,12 @@ record_of() { sed -n "s/^$1=//p" "$REC" | head -1; }
 state_now() { (cd "$WORK" && . scripts/server.sh && ws_load && printf '%s' "$WS_STATUS:$WS_STATE"); }
 handoffs() { ls "$MOVE"/mcms-*.handoff 2>/dev/null | wc -l | tr -d ' '; }
 moved() { ls -d "$DATA".moved-* 2>/dev/null; }
-places() { ls -d "$DATA" "$DATA".moved-* 2>/dev/null; }
+# The folders that hold the world. The marker of a move is a file, so it is none.
+places() {
+  local p
+  for p in "$DATA" "$DATA".moved-*; do [ ! -d "$p" ] || printf '%s\n' "$p"; done
+}
+marked() { is_marker "$WORK" "$DATA" "$CODE"; }
 seal() { perl -MDigest::SHA=sha256_hex -0777 -ne 'print $_, "sum=", sha256_hex($_), "\n"'; }
 
 # problems: which promises of the plan are broken, in any state. Prints nothing
@@ -256,7 +265,8 @@ problems() {
   fi
   if [ "$(handoffs)" -gt 0 ]; then
     [ "$state" = ok:handed-off ] || printf 'a handoff file in state %s; ' "$state"
-    [ ! -e "$DATA" ] || printf 'a handoff file while the data folder is in place; '
+    [ ! -d "$DATA" ] || printf 'a handoff file while the data folder is in place; '
+    marked || printf 'a handoff file without the marker in the place of the data folder; '
     [ -z "$(containers "$PROJECT")" ] || printf 'a handoff file while a container exists; '
     [ ! -e "$BS_FILE" ] || printf 'a handoff file while the schedule is installed; '
   fi
@@ -270,7 +280,7 @@ unfinished() {
   [ "$(state_now)" = ok:handed-off ] || printf 'state %s; ' "$(state_now)"
   [ "$(handoffs)" = 1 ] || { printf '%s handoff files; ' "$(handoffs)"; return; }
   [ -z "$(ls -A "$MOVE" | grep '^\.')" ] || printf 'an unfinished file is left; '
-  [ ! -e "$MC_CONFIG_DIR/.move-lock" ] || printf 'the lock is left; '
+  lock_free || printf 'the lock is still held; '
   (
     cd "$WORK" && . scripts/server.sh && ws_read_handoff "$f" && [ "$(ws_doc_get attempt)" = "$CODE" ] &&
       [ "$(ws_doc_get backup_sha256)" = "$(ar_sha "${f%.handoff}")" ] && ar_check_sum "${f%.handoff}" &&
@@ -368,19 +378,56 @@ whole() {
 
 # --- An older release ---------------------------------------------------------------------
 
+# The real scripts of every release before 0.1.1, after a move.
 older() {
-  new_setup older
-  if ! git -C "$ROOT" rev-parse -q --verify v0.1.0 >/dev/null; then
-    skip "A checkout of v0.1.0 refuses after the move" "The tag v0.1.0 is not in this clone."
+  local tag n=0 bad="" backup
+  say "" && say "Older releases on the Mac that gave its world up"
+  if ! old_releases_here "$ROOT"; then
+    skip "The scripts of older releases refuse after the move" "Not all of these tags are in this clone: $OLD_RELEASES"
     return
   fi
+  new_setup older
   out
-  mkdir "$S/old" && git -C "$ROOT" archive v0.1.0 | tar -x -C "$S/old"
-  sed -i '' "s/^name: .*/name: $PROJECT/" "$S/old/compose.yaml"
-  sed -i '' "s/published: \"25565\"/published: \"$PORT\"/" "$S/old/compose.minecraft.yaml"
-  WORK="$S/old"
-  mk up
-  expect "A checkout of v0.1.0, which has no record, refuses after the move" refused 'data folder does not exist'
+  backup=$(ls "$STORE"/*pre-move.tar.gz)
+  marked
+  check $? "A complete marker file is in the place of the data folder"
+  [ "$(stat -f %Lp "$DATA")" = 600 ] && grep -q '^note=This is not a world' "$DATA" && ! grep -Eqi 'TestPlayer|tester|test-old-mac|/' "$DATA"
+  check $? "  it says what it is, and names no player, user, Mac, or folder"
+  # All at the same time: each has a project of its own, and none may change anything.
+  for tag in $OLD_RELEASES; do
+    n=$((n + 1))
+    (old_checkout "$ROOT" "$tag" "$S-old/$tag" "$PROJECT-$n" "$PORT" && old_opens "$S-old/$tag" "$PROJECT-$n" "$DATA" "$backup"
+      echo "ended") >"$T/old.$tag" 2>&1 &
+  done
+  wait
+  for tag in $OLD_RELEASES; do
+    [ "$(cat "$T/old.$tag")" = ended ]
+    check $? "$tag: make up, data-init, restore, and docker compose up open nothing" "$(tail -2 "$T/old.$tag" | tr '\n' ' ')"
+  done
+  complete "  the move is as it was"
+  # Without the marker they do, so the cases above can fail.
+  mv "$DATA" "$S/marker"
+  make --no-print-directory -C "$S-old/v0.1.0" restore BACKUP="$backup" </dev/null >/dev/null 2>&1
+  [ -f "$DATA/world/level.dat" ]
+  check $? "(without the marker, make restore of v0.1.0 does put the old copy back)"
+  out
+  expect "With such a copy in the way, make move-out refuses" refused 'there more than once'
+  mk move-cancel
+  expect "  and move-cancel too" refused 'may already run it|there more than once'
+  rm -rf "${DATA:?}"
+  out
+  expect "Without the marker, make move-out writes it again" ok 'Done before'
+  marked
+  check $? "  and it is complete"
+  printf 'x' >>"$DATA"
+  bad=$(shasum "$DATA")
+  out
+  expect "A damaged marker is not taken for one" refused 'in the place of the data folder'
+  says 'Move that file aside' && [ "$bad" = "$(shasum "$DATA")" ]
+  check $? "  it says what to do, and leaves the file alone"
+  rm -f "${DATA:?}"
+  out
+  complete "  and then the move is complete again"
 }
 
 # --- Refused before anything is given up -----------------------------------------------------
@@ -428,12 +475,12 @@ early() {
   expect "Another container on the data folder is refused" refused 'Another running container|backup failed'
   docker rm -f "$PROJECT-other" >/dev/null 2>&1
   add_container
-  mkdir "$MC_CONFIG_DIR/.move-lock" && printf '%s\n' "$$" >"$MC_CONFIG_DIR/.move-lock/pid"
+  lock_hold
   out
-  expect "A second move command at the same time is refused" refused 'Another move command is running'
-  [ -e "$MC_CONFIG_DIR/.move-lock/pid" ]
+  expect "A second move command at the same time is refused" refused 'Another command is working with the world'
+  ! lock_free
   check $? "  and leaves the lock of the first alone"
-  rm -r "${MC_CONFIG_DIR:?}/.move-lock"
+  lock_drop
   for s in creating setup-incomplete placing aborted; do
     case "$s" in
       creating) test_record "$WORK" creating ;;
@@ -486,6 +533,7 @@ full() {
   # The settings folder on a full disk: the backup is fine, but its copy is not.
   sed -i '' "s|^MC_BACKUP_DIR=.*|MC_BACKUP_DIR=$STORE|" "$MC_CONFIG_DIR/.env"
   cp -Rp "$MC_CONFIG_DIR/." "$T/vol-settings/" && export MC_CONFIG_DIR="$T/vol-settings"
+  test_record "$WORK" active
   REC="$MC_CONFIG_DIR/world-state" MOVE="$MC_CONFIG_DIR/move"
   add_schedule
   fill "$T/vol-settings"
@@ -645,6 +693,77 @@ cancel_after() {
   complete "  complete"
 }
 
+# --- Other commands at the same time ---------------------------------------------------------------
+
+# What another Terminal window, an older release, or a copy of the settings does
+# while the move runs, or before the same command finishes it.
+meanwhile() {
+  local backup copy
+  new_setup meanwhile
+  say "" && say "Other commands at the same time"
+  mk backup
+  backup=$(ls "$STORE"/*manual.tar.gz)
+  copy="$S/copy"
+  cp -Rp "$MC_CONFIG_DIR" "$copy"
+  printf '1\n' >"$MC_CONFIG_DIR/.world-lock"
+  MEANWHILE="make -C '$WORK' restore BACKUP='$backup' >'$S/restore' 2>&1; make -C '$WORK' up >'$S/up' 2>&1; make -C '$WORK' move-cancel >'$S/cancel' 2>&1; true" out
+  expect "A lock file with the number of another running program stops nothing" ok 'move-out: done'
+  complete "  the move is complete"
+  grep -q 'Another command is working with the world' "$S/restore"
+  check $? "make restore during the move is refused" "$(tail -3 "$S/restore" | tr '\n' ' ')"
+  grep -q 'Another command is working with the world' "$S/up" && ! grep -q 'PASS  Started' "$S/up"
+  check $? "make up during the move starts nothing" "$(tail -3 "$S/up" | tr '\n' ' ')"
+  grep -q 'Another command is working with the world' "$S/cancel"
+  check $? "make move-cancel during the move is refused"
+
+  (
+    export MC_CONFIG_DIR="$copy"
+    mk up
+    expect "A copy of the settings folder from before the move: make up refuses" refused 'written for another settings folder'
+    mk restore BACKUP="$backup"
+    expect "  make restore refuses" refused 'written for another settings folder'
+    mk data-init
+    expect "  make data-init refuses" refused 'written for another settings folder'
+    mk world-claim
+    expect "  make world-claim refuses" refused 'written for another settings folder'
+    out
+    expect "  make move-out refuses" refused 'written for another settings folder'
+  )
+  complete "  the move is as it was"
+  # The record of before the move, put back in its own folder, as Time Machine would.
+  cp "$copy/world-state" "$REC"
+  mk up
+  expect "The record from before the move, put back by hand: make up refuses" refused 'world that was here moved to another Mac'
+  mk restore BACKUP="$backup"
+  expect "  make restore refuses" refused 'world that was here moved to another Mac'
+  mk data-init
+  expect "  make data-init refuses" refused 'world that was here moved to another Mac'
+  marked && [ "$(places)" = "$(moved)" ]
+  check $? "  the marker and the shut-away world are as they were"
+
+  # Until the folder is renamed, a release that does not know the lock can still
+  # start a server on the world.
+  new_setup late
+  kill_at in:mo_rename out
+  MEANWHILE="printf 'played on' >>'$DATA/world/level.dat'" out
+  expect "A world that changes during the proof of a retry is not handed over" refused 'nothing was handed over'
+  [ "$(handoffs)" = 0 ] && [ "$(state_now)" = ok:retired ] && says 'make move-cancel'
+  check $? "  no handoff file, still blocked, and it names make move-cancel"
+  WORLD_SUM=$(tree_sum "$(moved)")
+  mk move-cancel
+  is_back "  move-cancel takes back the newest world"
+  add_container
+  kill_at in:mo_rename out
+  MEANWHILE="docker run -d --name $PROJECT-other -v '$DATA:/data' --entrypoint sleep $IMAGE 60 >/dev/null" out
+  expect "A container that uses the world by then stops the move" refused 'Another running container uses this data folder'
+  [ "$(handoffs)" = 0 ]
+  check $? "  no handoff file"
+  docker rm -f "$PROJECT-other" >/dev/null 2>&1
+  out
+  expect "  without it, the same command finishes" ok 'move-out: done'
+  complete "  complete"
+}
+
 # --- The schedule --------------------------------------------------------------------------------
 
 schedule() {
@@ -757,6 +876,7 @@ quick() {
   group older older
   group full full
   group sched schedule
+  group meanwhile meanwhile
   # The numbers of the commands of an undisturbed move, and of a cancel after it.
   counts() {
     new_setup count
@@ -765,7 +885,7 @@ quick() {
     COUNT="$T/count.cancel" mk move-cancel RELEASE="$S/r"
   }
   group counts counts
-  gather whole older early full before after sched counts
+  gather whole older early meanwhile full before after sched counts
 
   # Where to kill: before the first command of each function that gives something
   # up, and at points spread evenly over everything from the first change of the
@@ -790,10 +910,10 @@ quick() {
     # Six at a time, so that the Mac stays usable.
     [ $((n % 6)) -ne 0 ] || wait
   }
-  for where in in:mo_server in:mo_prove in:mo_fill_folder in:mo_remove_container in:mo_rename in:mo_remove_schedule in:mo_hand_off in:ws_write_handoff in:mo_finish $at_out; do
+  for where in in:mo_server in:mo_prove in:mo_fill_folder in:mo_remove_container in:mo_rename in:mo_mark in:ws_write_marker in:mo_unchanged in:mo_remove_schedule in:mo_hand_off in:ws_write_handoff in:mo_finish $at_out; do
     if [ $((n % 2)) -eq 0 ]; then start_kill killed "$where" retry; else start_kill killed "$where" cancel; fi
   done
-  for where in $at_cancel; do start_kill cancel_killed "$where"; done
+  for where in in:ws_remove_marker $at_cancel; do start_kill cancel_killed "$where"; done
   wait
   LOG="$T/log.kills"
   : >"$LOG"

@@ -45,9 +45,27 @@ The record of this Mac does not allow a start ([which Mac may run the world](08-
 | `handed-off` | The world is on another Mac | Play there. To bring it back, [move back](08-operations.md#move-back) |
 | `aborted` | This Mac gave up a move | Start again with `make move-prepare` |
 | Written on another Mac | The settings folder was copied, or the whole disk was | If the world should move here, follow [Move to another Mac](08-operations.md#move-to-another-mac) |
+| Written for another settings folder | The settings folder is a copy, or was moved or renamed | See [A copied settings folder](#a-copied-settings-folder) |
+| The world that was here moved to another Mac | The marker file of a move is in the place of the data folder, but the record is from before the move, for example from Time Machine | To bring the world back, [move back](08-operations.md#move-back). Only if the other Mac is lost: `make world-recover BACKUP=<file>` |
 | Damaged or unreadable | The file is cut off, changed, or not readable | Check that your user can read it. If it is damaged and no other Mac will run this world, `make world-recover` repairs it: see below |
 
 **The other Mac is lost or broken, or this Mac's record is lost or damaged:** follow [If a Mac is lost or broken](08-operations.md#if-a-mac-is-lost-or-broken). Use `make world-recover` only for these cases, never to retry or cancel a move. It refuses for `active`, `placing`, `retired`, and `creating`, because another command is the right one there.
+
+### A copied settings folder
+
+The record belongs to one Mac and one settings folder. Otherwise a copy of the folder could still open the world after it has moved away.
+
+- **You moved or renamed the folder, or your home folder:** move it back, or point `MC_CONFIG_DIR` at the old path. If that is not possible and no other folder or Mac uses this world, `make world-recover` writes the record again.
+- **You copied it to run a separate world:** use a new, empty settings folder instead: [A development world after a move](08-operations.md#a-development-world-after-a-move).
+
+### "Another command is working with the world of this Mac"
+
+A move, a restore, or a start is running in another Terminal window. Wait for it, or stop it there with Control-C. The message names its process number. If no such window is open, a command may still be finishing in the background; try again after a minute.
+
+### "The data folder path is a file, not a folder"
+
+- **Release 0.1.0 or older:** the world of this Mac moved to another one, and that file stops the older release. Use release 0.1.1 or later here.
+- **Release 0.1.1 or later:** the file is not the marker of a move, or it is damaged. Check `MC_DATA_DIR`. If the path is right, move the file aside, then run the command again.
 
 ### `make data-init` refuses
 

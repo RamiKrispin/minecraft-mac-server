@@ -28,7 +28,7 @@ WD_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P
 . "$WD_DIR/lib/move-transfer.sh" || exit 1
 
 wd_claim() {
-  local id
+  local id store
   printf 'Record that this Mac runs its world (make world-claim)\n'
   section "Configuration"
   check_overrides || return 1
@@ -36,6 +36,7 @@ wd_claim() {
   pass "Data folder: $(show_path "$SRV_DATA")"
 
   section "World record"
+  ws_lock || return 1
   ws_load
   if ws_allows_play; then
     pass "This Mac already has its record. Nothing to do; nothing was changed."
@@ -53,8 +54,15 @@ wd_claim() {
     refuse_state_for_up
     return 1
   fi
+  # A lost record, or a move, may show only in the backup folder.
+  store=$(backup_dir_path)
+  if [ -n "$store" ] && { [ ! -d "$store" ] || [ ! -r "$store" ]; }; then
+    refuse "The backup folder cannot be read, and it may say that this world had a record or moved: $(show_path "$store")" \
+      "Connect its drive, or correct MC_BACKUP_DIR in .env, then try again."
+    return 1
+  fi
   # A new ID would make "make restore" refuse the backups that name this world.
-  if [ -n "$(rc_own_backups "$(backup_dir_path)" "$(ar_mac_id)")" ]; then
+  if [ -n "$(rc_own_backups "$store" "$(ar_mac_id)")" ]; then
     refuse "This Mac had a record before: its backups name their world" \
       "The record was lost. 'make world-claim' is only for a setup from before 0.1.1." \
       "If no other Mac will run this world, 'make world-recover' writes the record again, for the same world."

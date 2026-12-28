@@ -313,6 +313,21 @@ env_case "data dir is the repository" 1 "not in a folder under ./runtime/" MC_DA
 env_case "data dir contains the repository" 1 "contains the repository" MC_DATA_DIR "$T"
 env_case "data dir outside the repository" 0 "outside the repository" MC_DATA_DIR "$T/home/world data"
 
+# After a move away from this Mac a marker file is there. A move back needs
+# preflight to pass with it.
+(. "$SOURCE_ROOT/scripts/server.sh" && ws_write_marker "$T/home/marked" "$(ws_new_attempt)" "$(ws_new_world_id)") || exit 1
+env_case "data dir is the marker of a move" 0 "outside the repository" MC_DATA_DIR "$T/home/marked"
+NAME="data dir is the marker of a move, in the repository"
+ready
+mkdir -p "$REPO/runtime" && cp "$T/home/marked" "$REPO/runtime/marked"
+set_env MC_DATA_DIR ./runtime/marked
+preflight
+expect 0 "inside the repository under ./runtime/"
+env_case "data dir below the marker of a move" 1 "a file is in the way" MC_DATA_DIR "$T/home/marked/world"
+printf 'not a marker\n' >"$T/home/marked"
+env_case "data dir is another file" 1 "a file is in the way" MC_DATA_DIR "$T/home/marked"
+rm -f "$T/home/marked"
+
 NAME="data dir not ignored by Git"
 ready
 grep -v '^runtime/$' "$REPO/.gitignore" | grep -v '^data/$' >"$T/gi" && cp "$T/gi" "$REPO/.gitignore"

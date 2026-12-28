@@ -237,6 +237,7 @@ folder_is_empty() {
 # Sets SRV_STATE for DIR. Reads only; changes nothing.
 #   world         <dir>/world/level.dat is a readable, non-empty file
 #   missing       nothing at the path
+#   moved         the marker of a move: the world that was here is on another Mac
 #   broken-link   a symbolic link to nothing
 #   not-folder    a file is in the way
 #   unreadable    the folder, or level.dat, cannot be read
@@ -251,6 +252,7 @@ world_state() {
     SRV_STATE=missing
   elif [ ! -d "$d" ]; then
     SRV_STATE=not-folder
+    ! ws_is_marker "$d" || SRV_STATE=moved
   elif [ ! -r "$d" ] || [ ! -x "$d" ]; then
     SRV_STATE=unreadable
   elif [ -f "$level" ]; then
@@ -277,6 +279,11 @@ refuse_state_for_up() {
       refuse "The data folder does not exist: $p" \
         "Check MC_DATA_DIR in .env. If the folder is on an external drive, connect it." \
         "For a first run only, run 'make data-init' to create a new world."
+      ;;
+    moved)
+      refuse "The world that was here moved to another Mac: $p" \
+        "The file at that place keeps an old copy from being opened. Do not remove it." \
+        "To bring the world back from the other Mac: 'make move-prepare'. Only if that Mac is lost: 'make world-recover BACKUP=<file>'."
       ;;
     broken-link)
       refuse "The data folder is a link to something that does not exist: $p" \
@@ -442,11 +449,22 @@ EOF
 
 # Refuses when a running container other than EXCEPT mounts the data folder.
 check_no_other_user() {
-  local except=$1 ids line name src
-  ids=$(docker ps -q --no-trunc 2>/dev/null)
-  [ -n "$ids" ] || { pass "No other running container uses the data folder"; return 0; }
+  local except=$1 ids mounts line name src try
+  # Again when a container ended between the two questions. No answer is not "none".
+  for try in 1 2 3; do
+    mounts=""
+    if ids=$(docker ps -q --no-trunc 2>/dev/null); then
+      [ -n "$ids" ] || { pass "No other running container uses the data folder"; return 0; }
+      # shellcheck disable=SC2086
+      mounts=$(docker inspect --format '{{$id := .Id}}{{$n := .Name}}{{range .Mounts}}{{$id}} {{$n}} {{.Source}}{{println}}{{end}}' $ids 2>/dev/null) && break
+    fi
+    if [ "$try" -eq 3 ]; then
+      refuse "Docker does not say which containers are running, so another one may use the data folder" "Restart Docker Desktop, then try again."
+      return 1
+    fi
+    sleep 1
+  done
   # One line per mount: id, name, source (last, as it may contain any character).
-  # shellcheck disable=SC2086
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     case "$line" in "$except"' '*) continue ;; esac
@@ -459,7 +477,7 @@ check_no_other_user() {
       return 1
     fi
   done <<EOF
-$(docker inspect --format '{{$id := .Id}}{{$n := .Name}}{{range .Mounts}}{{$id}} {{$n}} {{.Source}}{{println}}{{end}}' $ids 2>/dev/null)
+$mounts
 EOF
   pass "No other running container uses the data folder"
 }
@@ -814,9 +832,12 @@ timeout_setting() {
 
 # Common start: create, check, start, wait, report. MODE is up or data-init.
 # Returns 0 ready, 1 refused before start, 2 failed after start, 3 timed out.
+# From here until the container runs, no move or restore can begin; one that began
+# before has the lock, and this waits or refuses.
 gate_and_start() {
   local mode=$1 out rc
   section "Container (created, checked, then started)"
+  ws_lock || return 1
   out=$(settings_compose create --force-recreate --quiet-pull "$SRV_SERVICE" 2>&1)
   rc=$?
   find_container || return 1
@@ -844,6 +865,7 @@ gate_and_start() {
     return 2
   fi
   SRV_PENDING_CID=""
+  ws_unlock
   pass "Started"
   wait_and_report "$mode"
 }
@@ -1000,6 +1022,7 @@ data_init_record() {
 # The world of a data-init is on the disk and the server is stopped: from now on
 # this Mac may run it.
 finish_first_world() {
+  ws_lock || return 1
   if ! ws_update active "$SRV_WORLD_ID" none; then
     refuse "The world record could not be updated: $WS_ERROR" "The world itself is saved. Run 'make data-init' again."
     return 1
@@ -1018,6 +1041,7 @@ cmd_data_init() {
   p=$(show_path "$SRV_DATA")
 
   section "World record"
+  ws_lock || return 1
   data_init_record || return 1
 
   section "Data folder"
@@ -1251,6 +1275,7 @@ cmd_inspect() {
         pass "Saved world present (level.dat last saved ${when:-at an unknown time})"
         ;;
       missing) fail "Missing: nothing at $p (wrong path, or a drive not connected?)" ;;
+      moved) info "The world moved to another Mac; a small file at $p keeps its place" ;;
       broken-link) fail "The path is a link to something that does not exist" ;;
       not-folder) fail "The path is a file, not a folder" ;;
       unreadable) fail "The folder or its level.dat cannot be read" ;;

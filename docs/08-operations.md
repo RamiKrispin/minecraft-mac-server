@@ -211,7 +211,7 @@ make move-status
 | `handed-off` | The world has moved to another Mac | No |
 | `aborted` | A move to this Mac was given up | No |
 
-A missing or damaged record, or one written on another Mac, also blocks the start. See [`make up` says this Mac may not run the world](09-troubleshooting.md#make-up-says-this-mac-may-not-run-the-world).
+A missing or damaged record, or one written on another Mac or for another settings folder, also blocks the start. See [`make up` says this Mac may not run the world](09-troubleshooting.md#make-up-says-this-mac-may-not-run-the-world).
 
 ### Upgrade from 0.1.0
 
@@ -529,7 +529,7 @@ Roll back when the server does not start, the world does not load, players canno
 
 4. Run `make up`, then compare the versions it prints with `make versions`, join once, and check the allowlist.
 
-   Releases older than 0.1.1 do not check which Mac may run the world. Never use one on a Mac whose world has moved away.
+   Releases older than 0.1.1 do not check which Mac may run the world. Never use one on a Mac whose world has moved away. The [marker file](#after-a-completed-move) stops them at that data folder, but not at a data folder of their own.
 5. Write down what failed. Play since the upgrade is lost from the live world; tell the players.
 
 `make backup` and `make restore` exist from release 0.0.3, so a rollback goes back to release 0.0.3 or later. Check out the previous release before `make restore`: with the newer pins still in place, `make restore` refuses the older backup.
@@ -671,6 +671,8 @@ Every failure keeps the source backup, the old data folder, and any world that w
 
 A `make move-out` that stops after it has begun to retire the world leaves both Macs blocked until you run it again.
 
+Only one command at a time can move, restore, or start the world of a settings folder. Another one waits a few seconds and then refuses. When a command is killed or the Mac loses power, nothing is left behind that you have to clear.
+
 ### Cancel a move
 
 Which command you need depends on whether the handoff file exists yet.
@@ -751,6 +753,7 @@ Never bring back the old `.moved-` folder. It is out of date.
 
 ### After a completed move
 
+- **Marker file:** on the old Mac, a small file now has the name that the data folder had. Leave it there. It stops releases before 0.1.1, which do not know the record, from restoring an old copy in that place. `make move-in` (moving back), `make move-cancel`, and `make world-recover` remove it themselves.
 - **Old data folder:** the old Mac renamed it to `<folder>.moved-<time>-<destination code>`. It holds secrets, so do not share it. Delete it when the new Mac has run for a while and has its own verified backup.
 - **What was on the new Mac before:** a data folder that was there is kept as `<folder>.before-move-<time>`, and a damaged copy of a move file as `<file>.damaged-<time>` in the backup folder. Delete them when you are sure.
 - **Move files:** they hold player names. Delete the copies in the `move` folder, Downloads, and on the drive. Keep the `pre-move` backup.

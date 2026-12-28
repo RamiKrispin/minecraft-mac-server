@@ -12,6 +12,7 @@ Move to another Mac: take the world to a second Apple Silicon Mac, with a block 
 - `make data-init` asks you to type `new world` before it makes a first world.
 - Backups record which world they hold. `make restore` refuses a backup of another world, and asks you to confirm one made before 0.1.1.
 - `make health` and `make inspect` show whether this Mac may run its world.
+- Commands that move, restore, or start the world take turns. A second one waits a few seconds, then refuses.
 
 ### Added
 
@@ -25,7 +26,8 @@ Move to another Mac: take the world to a second Apple Silicon Mac, with a block 
 ### Known limits
 
 - The Macs have no live link. Editing the record or the move files by hand gets around the block.
-- Releases before 0.1.1 do not know the record. After a move, do not use an older checkout on the old Mac.
+- Releases before 0.1.1 do not know the record. `make move-out` leaves a marker file in the place of the data folder, which stops them there. An older checkout with a data folder of its own can still restore an old backup, so do not use one on the old Mac.
+- A settings folder that is moved or renamed no longer matches its record, and play is blocked until it is back.
 - The scripts never turn Remote Login on or off. Turn it off yourself after a network move.
 - Only the Mac that runs the server can join. Home network play comes in 0.2.0, remote play in 0.3.0.
 

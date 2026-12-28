@@ -1,16 +1,18 @@
 # shellcheck shell=bash
-# May this Mac run its world? The record that answers it, and the two files that
-# prove a move between Macs (ADR-014). Source it; it runs nothing by itself.
+# May this Mac run its world? The record that answers it, the two files that prove
+# a move between Macs, and the marker that a move leaves in the place of the data
+# folder (ADR-014). Source it; it runs nothing by itself.
 #
-# THE RULE: only a record that reads completely, belongs to this Mac, and says
-# "active" allows play. Everything else blocks it: no record, an empty, cut-off,
-# changed, unreadable, or unknown one, and one written on another Mac. A new
-# caller asks ws_allows_play, and never tests for the states that forbid play.
+# THE RULE: only a record that reads completely, belongs to this Mac and to this
+# settings folder, and says "active" allows play. Everything else blocks it: no
+# record, an empty, cut-off, changed, unreadable, or unknown one, and one written
+# on another Mac or for another settings folder. A new caller asks ws_allows_play,
+# and never tests for the states that forbid play.
 #
 # ---------------------------------------------------------------------------
 # FILE FORMATS (fixed; the move commands are written against this text)
 #
-# All three files share these rules:
+# All four files share these rules:
 #   - Plain text: "key=value" lines, each ending in one newline. Exactly the keys
 #     below, in this order, each once. No blank line, comment, or carriage return.
 #   - The first line names the format. The last line is "sum=" and the SHA-256 of
@@ -28,6 +30,7 @@
 #             by ws_new_attempt. One per move. This is the "destination code"
 #             that make move-prepare prints and make move-out takes as TO=.
 #   *_mac     ar_mac_id: a hash that does not reveal the Mac's name or serial.
+#   folder_id ws_folder_id: a hash of the full path of the settings folder.
 #   time      UTC, as 2026-12-26T18:00:00Z. For people only; nothing compares it.
 #
 # 1. The record: <settings folder>/world-state, mode 600
@@ -36,6 +39,9 @@
 #      world_id=   or "none" where the table says so
 #      attempt=    or "none"
 #      mac_id=     the Mac that wrote it
+#      folder_id=  the settings folder it was written for. A copy of that folder on
+#                  the same Mac would otherwise be a second record for one world,
+#                  and stay "active" after the world has moved away
 #      step=       the last step that was started, 1 to 40 of a-z 0-9 "-", or
 #                  "none". For make move-status only; nothing is allowed by it.
 #                  In state active, "recovered-<YYYYMMDD>-restored" or
@@ -93,35 +99,56 @@
 #      The old Mac accepts it only in the state retired or handed-off, for the
 #      same attempt, and for the same world_id unless that is "none".
 #
+# 4. The marker: <data folder>, a plain file in the place of the folder
+#      Written by the old Mac after it renamed its data folder, and before the
+#      record says handed-off.
+#      format=mcms-moved-1
+#      note=               a fixed sentence, for a person who opens the file
+#      attempt=
+#      world_id=
+#      created=            time
+#      sum=
+#      It is for what does not read the record. Releases before 0.1.1 create a
+#      missing data folder in "make restore" and "make data-init", and would open
+#      the old copy again; with a file in its place they refuse, and Docker cannot
+#      mount it. This release allows nothing because of it. It is removed only when
+#      this Mac gets a world again: make move-cancel, make move-in, and make
+#      world-recover, each just before the folder goes there.
+#
 # Where they are: make move-out puts the archive, its .sha256 file, and the
 # handoff file in <settings folder>/move (WS_MOVE_DIR). make move-in copies them
 # to MC_BACKUP_DIR. The world waits in <data folder>.incoming-<attempt> on the
 # new Mac, and in <data folder>.moved-<time>-<attempt> on the old one. Any of
-# these counts as a trace of a move (ws_move_traces).
+# these, and the marker, counts as a trace of a move (ws_move_traces).
 # ---------------------------------------------------------------------------
 #
 # Uses SETTINGS_DIR (settings.sh) and ar_mac_id (archive.sh): source those first.
-# It prints only from ws_refuse and ws_describe. Those need the output helpers
-# (refuse, note, show_path) of scripts/server.sh.
+# It prints only from ws_refuse, ws_describe, ws_next, ws_typed, and ws_lock. Those
+# need the output helpers (refuse, note, show_path) of scripts/server.sh.
 # Must run on the stock macOS /bin/bash 3.2.
 
 WS_FILE="$SETTINGS_DIR/world-state"
 WS_MOVE_DIR="$SETTINGS_DIR/move"
+WS_LOCK="$SETTINGS_DIR/.world-lock"
 WS_MAX_BYTES=8192
 
 WS_RECORD_FORMAT=mcms-world-state-1
 WS_HANDOFF_FORMAT=mcms-handoff-1
 WS_RELEASE_FORMAT=mcms-release-1
-WS_RECORD_KEYS="format state world_id attempt mac_id step updated sum"
+WS_MARKER_FORMAT=mcms-moved-1               # scripts/preflight.sh knows it too
+WS_RECORD_KEYS="format state world_id attempt mac_id folder_id step updated sum"
 WS_HANDOFF_KEYS="format attempt world_id from_mac created backup backup_sha256 MINECRAFT_IMAGE MINECRAFT_VERSION PAPER_BUILD JAVA_MAJOR allowlist_sha256 operators_sha256 sign sign_text sum"
 WS_RELEASE_KEYS="format attempt world_id from_mac created sum"
+WS_MARKER_KEYS="format note attempt world_id created sum"
+WS_MARKER_NOTE="This is not a world. The world that was here moved to another Mac. Leave this file here: it keeps older releases from opening an old copy."
 
 WS_CLAIM_PHRASE="no other Mac runs this world"
 WS_NEW_PHRASE="new world"
 WS_OWN_PHRASE="this is my world"
 
 # Set by ws_load.
-#   WS_STATUS  ok, missing, unreadable, damaged, unknown, foreign, or no-mac-id.
+#   WS_STATUS  ok, missing, unreadable, damaged, unknown, foreign, copied, or
+#              no-mac-id.
 #              The other values are filled in only when it is ok.
 WS_STATUS=""
 WS_WHY=""                       # what is wrong, one plain sentence part
@@ -143,6 +170,12 @@ ws_valid_world_id() { [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
 ws_valid_mac() { [[ "$1" =~ ^[0-9a-f]{16}$ ]]; }
 ws_valid_time() { [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }
 ws_valid_sha() { [[ "$1" =~ ^[0-9a-f]{64}$ ]]; }
+# The full path as the system has it, whatever link or letter case leads there.
+ws_folder_id() {
+  local path
+  path=$(CDPATH='' cd "$SETTINGS_DIR" 2>/dev/null && /bin/pwd -P) && [ -n "$path" ] || return 1
+  printf 'mcms-folder:%s' "$path" | shasum -a 256 | cut -c1-16
+}
 ws_valid_step() { [[ "$1" =~ ^[a-z0-9-]{1,40}$ ]]; }
 
 ws_new_world_id() {
@@ -251,9 +284,20 @@ ws_doc_read() {
 # ws_doc_get KEY: one value of WS_DOC.
 ws_doc_get() { printf '%s' "$WS_DOC" | sed -n "s/^$1=//p" | head -1; }
 
+# ws_to_disk PATH: returns when the file or folder is on the disk itself. macOS
+# keeps written data in the memory of the drive too, and fsync does not wait for
+# that. Before a file proves something to the other Mac, what it is based on must
+# survive a power cut.
+ws_to_disk() {
+  /usr/bin/perl -MIO::Handle -e '
+    open(my $h, "<", $ARGV[0]) or exit 1;
+    defined fcntl($h, 51, 0) or $h->sync or exit 1;  # 51: F_FULLFSYNC' "$1" 2>/dev/null || sync
+}
+
 # ws_doc_write FILE [new]: the lines on standard input, with the sum line added,
 # as FILE. With "new" it never replaces a file that is already there, also not
-# one that appears at the last moment. FILE is complete or untouched.
+# one that appears at the last moment. FILE is complete or untouched. Call it
+# without a pipe, or WS_ERROR is lost.
 ws_doc_write() {
   local file=$1 mode=${2:-replace} dir=${1%/*} tmp body sum old_umask rc=1
   WS_ERROR="${file##*/} could not be written"
@@ -275,13 +319,22 @@ ws_doc_write() {
     printf '%ssum=%s\n' "$body" "$sum" | cmp -s - "$tmp"; then
     # On the disk before it gets its name, so a power cut leaves the old file or
     # the new one.
-    /usr/bin/perl -MIO::Handle -e 'open(my $h, "+<", $ARGV[0]) && $h->sync or exit 1' "$tmp" 2>/dev/null || sync
+    ws_to_disk "$tmp"
     if [ "$mode" = new ]; then
-      # A hard link fails when the name exists; mv -n would not say so.
-      if ln "$tmp" "$file" 2>/dev/null; then rc=0; else WS_ERROR="${file##*/} already exists or could not be written"; fi
+      # A hard link fails when the name exists. Some drives (ExFAT, many NAS
+      # folders) have no hard links: there mv -n, which leaves $tmp when it does
+      # nothing.
+      if ln "$tmp" "$file" 2>/dev/null; then
+        rc=0
+      elif [ ! -e "$file" ] && [ ! -L "$file" ] && mv -n "$tmp" "$file" 2>/dev/null && [ ! -e "$tmp" ]; then
+        rc=0
+      else
+        WS_ERROR="${file##*/} already exists or could not be written"
+      fi
     elif mv -f "$tmp" "$file" 2>/dev/null; then
       rc=0
     fi
+    [ "$rc" -ne 0 ] || ws_to_disk "$dir"
   fi
   rm -f "${tmp:?}"
   [ "$rc" -eq 0 ] || return 1
@@ -343,7 +396,7 @@ ws_load() {
   world=$(ws_doc_get world_id)
   attempt=$(ws_doc_get attempt)
   if ! ws_fits "$state" "$world" "$attempt" || ! ws_valid_mac "$(ws_doc_get mac_id)" ||
-    ! ws_valid_step "$(ws_doc_get step)" || ! ws_valid_time "$(ws_doc_get updated)"; then
+    ! ws_valid_mac "$(ws_doc_get folder_id)" || ! ws_valid_step "$(ws_doc_get step)" || ! ws_valid_time "$(ws_doc_get updated)"; then
     WS_STATUS=damaged
     WS_WHY="its values do not fit together"
     return 0
@@ -359,6 +412,11 @@ ws_load() {
     WS_WHY="it was written on another Mac"
     return 0
   fi
+  if [ "$(ws_doc_get folder_id)" != "$(ws_folder_id)" ]; then
+    WS_STATUS=copied
+    WS_WHY="it was written for another settings folder"
+    return 0
+  fi
   WS_STATE=$state
   WS_WORLD=$world
   WS_ATTEMPT=$attempt
@@ -371,23 +429,28 @@ ws_load() {
 # After ws_load: may this Mac run the world? The only question that opens play.
 ws_allows_play() { [ "$WS_STATUS" = ok ] && [ "$WS_STATE" = active ]; }
 
-ws_render() { # ws_render STATE WORLD ATTEMPT STEP MAC
-  printf 'format=%s\nstate=%s\nworld_id=%s\nattempt=%s\nmac_id=%s\nstep=%s\nupdated=%s\n' \
-    "$WS_RECORD_FORMAT" "$1" "$2" "$3" "$5" "$4" "$(ws_now)"
+ws_render() { # ws_render STATE WORLD ATTEMPT STEP MAC FOLDER
+  printf 'format=%s\nstate=%s\nworld_id=%s\nattempt=%s\nmac_id=%s\nfolder_id=%s\nstep=%s\nupdated=%s\n' \
+    "$WS_RECORD_FORMAT" "$1" "$2" "$3" "$5" "$6" "$4" "$(ws_now)"
 }
 
 ws_write() { # ws_write MODE STATE WORLD ATTEMPT STEP
-  local mac
+  local mac folder
   mac=$(ar_mac_id)
   if ! ws_valid_mac "$mac"; then
     WS_ERROR="this Mac could not be identified"
+    return 1
+  fi
+  folder=$(ws_folder_id)
+  if ! ws_valid_mac "$folder"; then
+    WS_ERROR="the settings folder cannot be read"
     return 1
   fi
   if ! ws_known_state "$2" || ! ws_fits "$2" "$3" "$4" || ! ws_valid_step "$5"; then
     WS_ERROR="a record with these values is not allowed"
     return 1
   fi
-  ws_render "$2" "$3" "$4" "$5" "$mac" | ws_doc_write "$WS_FILE" "$1" || return 1
+  ws_doc_write "$WS_FILE" "$1" < <(ws_render "$2" "$3" "$4" "$5" "$mac" "$folder") || return 1
   # Read back: what counts is what the next command will see.
   ws_load
   if [ "$WS_STATUS" != ok ] || [ "$WS_STATE:$WS_WORLD:$WS_ATTEMPT:$WS_STEP" != "$2:$3:$4:$5" ]; then
@@ -401,9 +464,8 @@ ws_write() { # ws_write MODE STATE WORLD ATTEMPT STEP
 ws_create() { ws_write new "$1" "$2" "$3" "${4:-none}"; }
 
 # ws_update STATE WORLD ATTEMPT [STEP]: replaces the record that ws_load read last.
-# Fails when it was not readable, or changed since. A caller that can meet another
-# command of its own kind must also hold a lock: between the check and the write
-# there is a moment.
+# Fails when it was not readable, or changed since. Between the check and the write
+# there is a moment, so a caller that can meet another command holds ws_lock.
 ws_update() {
   local seal=$WS_SEAL was=$WS_STATUS
   ws_load
@@ -412,6 +474,53 @@ ws_update() {
     return 1
   fi
   ws_write replace "$1" "$2" "$3" "${4:-none}"
+}
+
+# --- One command at a time ----------------------------------------------------------
+
+# ws_lock: held by every command that moves a world, puts a data folder in place,
+# or starts the server, for one settings folder. Waits a few seconds, then refuses.
+# ws_unlock lets go; safe without the lock.
+#
+# macOS keeps this lock (flock) and ends it with the process, also after kill -9 or
+# a power cut: nothing is ever left to take over. The number in the file is for
+# people. Programs that this process starts share the lock, so one that may outlive
+# it is started with 9>&-.
+WS_LOCKED=0
+ws_lock() {
+  local pid rc
+  [ "$WS_LOCKED" -eq 0 ] || return 0
+  if ! { exec 9>>"$WS_LOCK"; } 2>/dev/null; then
+    refuse "The settings folder cannot be written: $(settings_show)"
+    return 1
+  fi
+  /usr/bin/perl -MErrno=EWOULDBLOCK -MFcntl=:flock -e '
+    open(my $h, ">>&=", 9) or exit 2;
+    for (1 .. 50) { flock($h, LOCK_EX | LOCK_NB) and exit 0; exit 2 if $! != EWOULDBLOCK; select(undef, undef, undef, 0.1) }
+    exit 1' 2>/dev/null
+  rc=$?
+  if [ "$rc" -gt 1 ]; then
+    exec 9>&-
+    refuse "The settings folder is on a drive that cannot lock files: $(settings_show)" "Keep it on this Mac's own disk (MC_CONFIG_DIR)."
+    return 1
+  fi
+  if [ "$rc" -eq 1 ]; then
+    exec 9>&-
+    pid=$(head -c 20 "$WS_LOCK" 2>/dev/null | tr -cd 0-9)
+    refuse "Another command is working with the world of this Mac${pid:+ (process $pid)}" \
+      "It moves, restores, or starts it. Wait for it to finish, then try again."
+    return 1
+  fi
+  WS_LOCKED=1
+  printf '%s\n' "$$" >"$WS_LOCK"
+}
+ws_unlock() {
+  [ "$WS_LOCKED" -eq 1 ] || return 0
+  WS_LOCKED=0
+  : >"$WS_LOCK"
+  # For the programs that still share it, too.
+  /usr/bin/perl -MFcntl=:flock -e 'open(my $h, ">>&=", 9); flock($h, LOCK_UN)' 2>/dev/null
+  exec 9>&-
 }
 
 # --- Handoff and release files ----------------------------------------------------
@@ -473,11 +582,38 @@ ws_read_proof() {
 ws_write_handoff() { ws_write_proof "$1" "$WS_HANDOFF_FORMAT" ws_read_handoff; }
 ws_write_release() { ws_write_proof "$1" "$WS_RELEASE_FORMAT" ws_read_release; }
 ws_write_proof() {
-  { printf 'format=%s\n' "$2" && cat; } | ws_doc_write "$1" new || return 1
+  local lines
+  lines=$(cat)
+  ws_doc_write "$1" new < <(printf 'format=%s\n%s\n' "$2" "$lines") || return 1
   "$3" "$1" && return 0
   rm -f "${1:?}"
   return 1
 }
+
+# --- The marker in the place of the data folder --------------------------------------
+
+ws_check_marker() {
+  [ "$(ws_doc_get format)" = "$WS_MARKER_FORMAT" ] && [ -n "$(ws_doc_get note)" ] &&
+    ws_valid_attempt "$(ws_doc_get attempt)" && ws_valid_world_id "$(ws_doc_get world_id)" &&
+    ws_valid_time "$(ws_doc_get created)"
+}
+ws_read_marker() { ws_read_proof "$1" "$WS_MARKER_KEYS" ws_check_marker; }
+# ws_write_marker PATH ATTEMPT WORLD: never replaces anything.
+ws_write_marker() {
+  ws_write_proof "$1" "$WS_MARKER_FORMAT" ws_read_marker <<EOT
+note=$WS_MARKER_NOTE
+attempt=$2
+world_id=$3
+created=$(ws_now)
+EOT
+}
+# ws_is_marker PATH [ATTEMPT]: exactly such a file, complete, and of that move?
+# Keeps WS_DOC and WS_ERROR as they are.
+ws_is_marker() (
+  ws_read_marker "$1" && { [ -z "${2:-}" ] || [ "$(ws_doc_get attempt)" = "$2" ]; }
+)
+# ws_remove_marker PATH: removes such a file, and nothing else.
+ws_remove_marker() { ws_is_marker "$1" && rm -f "${1:?}" && [ ! -e "$1" ]; }
 
 # --- Traces of a move ---------------------------------------------------------------
 
@@ -486,6 +622,7 @@ ws_write_proof() {
 # A folder that cannot be listed counts as a trace: it may hide one.
 ws_move_traces() {
   local f
+  ! ws_is_marker "$1" || printf '%s\n' "$1"
   for f in "$1".moved-* "$1".incoming-*; do
     { [ -e "$f" ] || [ -L "$f" ]; } && printf '%s\n' "$f"
   done
@@ -550,6 +687,10 @@ ws_next() {
       ;;
     foreign)
       printf "These settings were copied from another Mac. Give this Mac its own settings folder: move this one away, then run 'make settings'."
+      return 0
+      ;;
+    copied)
+      printf "This settings folder is a copy, or was moved or renamed. If you moved it, move it back. A copy cannot run the same world: see 'A copied settings folder' in docs/09-troubleshooting.md."
       return 0
       ;;
     no-mac-id) printf 'Restart the Mac, then try again.'; return 0 ;;

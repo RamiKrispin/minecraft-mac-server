@@ -814,6 +814,13 @@ check_data_dir() {
     probe=${probe%/*}
     [ -n "$probe" ] || probe=/
   done
+  # A move leaves a marker in the place of the folder (scripts/lib/world-state.sh).
+  # The place is right, and it is free for a world that moves back.
+  if [ -z "$tail" ] && [ -f "$probe" ] && [ "$(head -c 20 "$probe" 2>/dev/null)" = "format=mcms-moved-1" ]; then
+    tail="/${probe##*/}"
+    probe=${probe%/*}
+    [ -n "$probe" ] || probe=/
+  fi
   if [ ! -d "$probe" ]; then
     fail "MC_DATA_DIR is not a folder: a file is in the way"
     return
